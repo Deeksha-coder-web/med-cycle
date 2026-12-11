@@ -1,0 +1,203 @@
+@import "tailwindcss";
+@import "./theme-colors.css";
+
+@theme inline {
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-source-serif), Georgia, serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
+}
+
+/* Pharmacy-label palette (dark theme): warm charcoal paper, off-white ink, muted dispensary green.
+   Scales run light-to-dark in reverse, so "slate-900" is still the ink colour.
+   The extra "html" outranks the generated palette in theme-colors.css. */
+html:root[data-theme="dark"] {
+  --color-white: #3a3732;
+  --color-slate-50: #2e2c28;
+  --color-slate-100: #403d37;
+  --color-slate-200: #4b4740;
+  --color-slate-300: #5d5950;
+  --color-slate-400: #7a756a;
+  --color-slate-500: #9f998d;
+  --color-slate-600: #b2ac9f;
+  --color-slate-700: #c9c3b7;
+  --color-slate-800: #ddd8cd;
+  --color-slate-900: #ece8de;
+  --color-slate-950: #f6f3ec;
+  --color-teal-50: #34403a;
+  --color-teal-100: #3b4a42;
+  --color-teal-200: #2b4338;
+  --color-teal-300: #3e6252;
+  --color-teal-400: #5b8a75;
+  --color-teal-500: #78a590;
+  --color-teal-600: #93baa6;
+  --color-teal-700: #a8cab8;
+  --color-teal-800: #c1dbcd;
+  --color-teal-900: #d8e9e0;
+  --color-teal-950: #eef6f1;
+  --color-red-50: #45302c;
+  --color-red-100: #3a1f1b;
+  --color-red-200: #552822;
+  --color-red-300: #7a342b;
+  --color-red-400: #a8473b;
+  --color-red-500: #cf5f51;
+  --color-red-600: #e07a6c;
+  --color-red-700: #ec9488;
+  --color-red-800: #f3b4ab;
+  --color-red-900: #f8d2cc;
+  --color-amber-50: #463d2c;
+  --color-amber-100: #3a2e17;
+  --color-amber-200: #54421e;
+  --color-amber-500: #d29b3c;
+  --color-amber-600: #deaf5b;
+  --color-amber-700: #e8c27a;
+  --color-amber-800: #f0d39d;
+  --color-amber-900: #f6e3c0;
+  --color-amber-950: #fbf0dc;
+  --emergency: #a32a22;
+  --emergency-hover: #8a2019;
+}
+
+/* Emergency actions keep the same deep red and white text in both themes. */
+:root {
+  --emergency: #b42318;
+  --emergency-hover: #912018;
+}
+.bg-emergency {
+  background-color: var(--emergency);
+  color: #fff;
+}
+.bg-emergency:hover,
+.hover\:bg-emergency:hover {
+  background-color: var(--emergency);
+  color: #fff;
+  border-color: var(--emergency);
+}
+a.bg-emergency:hover,
+button.bg-emergency:hover {
+  background-color: var(--emergency-hover);
+}
+
+/* Pharmacy-label palette (light theme): warm paper and ink neutrals, a single dispensary green. */
+:root:not([data-theme="dark"]) {
+  --color-slate-50: #f6f4ef;
+  --color-slate-100: #edeae3;
+  --color-slate-200: #ddd9d0;
+  --color-slate-300: #c4bfb4;
+  --color-slate-400: #9c978c;
+  --color-slate-500: #706c63;
+  --color-slate-600: #57534b;
+  --color-slate-700: #423f39;
+  --color-slate-800: #2d2b27;
+  --color-slate-900: #1d1c19;
+  --color-slate-950: #111110;
+  --color-teal-50: #eef4f1;
+  --color-teal-100: #d9e8e1;
+  --color-teal-200: #b5d2c5;
+  --color-teal-300: #86b5a1;
+  --color-teal-400: #4f9479;
+  --color-teal-500: #2a7a5e;
+  --color-teal-600: #17664c;
+  --color-teal-700: #0f543e;
+  --color-teal-800: #0b4232;
+  --color-teal-900: #083327;
+  --color-teal-950: #04201a;
+}
+
+@theme {
+  --animate-rise: rise 0.25s ease-out both;
+
+  @keyframes rise {
+    0% {
+      transform: translateY(12px);
+      opacity: 0;
+    }
+    100% {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+}
+
+/* Text size preference (Settings → Text size). Tailwind sizes are rem-based, so everything scales. */
+html[data-text="large"] {
+  font-size: 112.5%;
+}
+html[data-text="xl"] {
+  font-size: 125%;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  font-family: var(--font-sans);
+  background: var(--color-slate-50);
+  color: var(--color-slate-900);
+}
+
+h1 {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+h2,
+h3 {
+  letter-spacing: -0.005em;
+}
+
+/* Small uppercase monospace caption, as printed on a dispensing label. */
+.label-caption {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-slate-500);
+}
+
+/* Clear keyboard focus everywhere (in the base layer so utilities like focus:outline-none can opt out). */
+@layer base {
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-slate-900);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+}
+
+/* Reduced motion: from the OS, or forced on in Settings. */
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion="full"]) *,
+  html:not([data-motion="full"]) *::before,
+  html:not([data-motion="full"]) *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+html[data-motion="reduce"] *,
+html[data-motion="reduce"] *::before,
+html[data-motion="reduce"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+.leaflet-container {
+  font-family: inherit;
+}
+:root[data-theme="dark"] .leaflet-tile-pane {
+  filter: brightness(0.8) contrast(1.1);
+}
+
+@media print {
+  aside,
+  nav,
+  .no-print {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+  }
+}

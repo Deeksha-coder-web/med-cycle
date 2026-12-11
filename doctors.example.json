@@ -1,0 +1,10 @@
+[
+  {
+    "id": "health-centre-1",
+    "name": "Dr. A. Rao",
+    "reg": "KMC 12345",
+    "clinic": "RVCE Health Centre",
+    "email": "doctor@example.com",
+    "whatsapp": "+919800000000"
+  }
+]

@@ -1,0 +1,28 @@
+# Common Indian vitamins, supplements and OTC products missing from medicines.tsv.
+# Curated by the MedCycle team from product packaging. Multi-ingredient products list main ingredients only (amounts vary by version) — verify against the strip.
+# name	form	composition	pack	manufacturer	discontinued
+Becosules Capsule	capsule	vitamin b complex:;vitamin c:150mg	strip of 20 capsules	Pfizer	
+Becosules Z Capsule	capsule	vitamin b complex:;vitamin c:;zinc:	strip of 20 capsules	Pfizer	
+Cobadex CZS Tablet	tablet	vitamin b complex:;chromium:;zinc:;selenium:	strip of 15 tablets	GlaxoSmithKline	
+Cobadex Forte Tablet	tablet	vitamin b complex:	strip of 15 tablets	GlaxoSmithKline	
+Shelcal 500 Tablet	tablet	calcium carbonate:1250mg;vitamin d3:250IU	strip of 15 tablets	Torrent	
+Shelcal HD Tablet	tablet	calcium carbonate:;vitamin d3:	strip of 15 tablets	Torrent	
+Shelcal Syrup	syrup	calcium:;vitamin d3:	bottle of 200 ml syrup	Torrent	
+Limcee 500mg Chewable Tablet	tablet	vitamin c:500mg	strip of 15 tablets	Abbott	
+Zincovit Tablet	tablet	multivitamin:;multimineral:;zinc:	strip of 15 tablets	Apex	
+Zincovit Syrup	syrup	multivitamin:;zinc:	bottle of 200 ml syrup	Apex	
+Supradyn Daily Tablet	tablet	multivitamin:;multimineral:	strip of 15 tablets	Abbott	
+Neurobion Forte Tablet	tablet	vitamin b1:;vitamin b6:;vitamin b12:	strip of 30 tablets	P&G Health	
+Revital H Capsule	capsule	ginseng:;multivitamin:;multimineral:	strip of 10 capsules	Sun Pharma	
+Ostocalcium Tablet	tablet	calcium:;vitamin d3:	strip of 15 tablets	GlaxoSmithKline	
+Ostocalcium Syrup	syrup	calcium:;vitamin d3:	bottle of 200 ml syrup	GlaxoSmithKline	
+Dexorange Syrup	syrup	iron:;folic acid:;vitamin b12:	bottle of 200 ml syrup	Franco-Indian	
+Fefol Capsule	capsule	ferrous sulphate:;folic acid:	strip of 15 capsules	GlaxoSmithKline	
+Electral Powder	sachet	oral rehydration salts:	sachet of 21.8 gm powder	FDC	
+Enterogermina Oral Suspension	other	bacillus clausii:	pack of 5 ml mini bottles	Sanofi	
+Digene Tablet	tablet	antacid:;simethicone:	strip of 15 tablets	Abbott	
+Digene Gel	syrup	antacid:;simethicone:	bottle of 200 ml gel	Abbott	
+Gelusil MPS Tablet	tablet	aluminium hydroxide:;magnesium hydroxide:;simethicone:	strip of 15 tablets	Pfizer	
+Gelusil MPS Liquid	syrup	aluminium hydroxide:;magnesium hydroxide:;simethicone:	bottle of 200 ml liquid	Pfizer	
+Liv 52 Tablet	tablet	herbal (ayurvedic):	bottle of 100 tablets	Himalaya	
+Liv 52 DS Tablet	tablet	herbal (ayurvedic):	bottle of 60 tablets	Himalaya	

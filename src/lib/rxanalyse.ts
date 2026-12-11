@@ -1,0 +1,287 @@
+import "server-only";
+import { canonicalIngredient, classesOf, lookupIngredients, parseMg } from "./drugs";
+import { ingredientsOf, matchMedicine, usedFor, type MatchStatus, type MedEntry } from "./meddb";
+import { scheduleFromPrescription, unitsFromDosage } from "./prescriptions";
+import { readLine } from "./rxrules";
+import type { Ingredient, PrescriptionItem } from "./types";
+
+/**
+ * MedCycle's checking step. The AI's reading of each prescription line is cross-checked against
+ * (1) our own rule-based decoding of the line as written and (2) the Indian medicine database.
+ * Every field ends up with a status and a reason, so the student only has to check what is uncertain.
+ */
+
+export type FieldStatus =
+  | "confirmed" // our rules and the AI agree, or the database confirms it
+  | "corrected" // our rules or the database overrode the AI's reading
+  | "database" // filled in from the medicine database
+  | "ai" // only the AI's interpretation: needs checking
+  | "missing"; // nothing could be read
+
+export interface Field<T> {
+  value: T;
+  status: FieldStatus;
+  why?: string;
+}
+
+export interface Candidate {
+  name: string;
+  composition: string;
+  form: string;
+  ingredients: Ingredient[];
+  /** What it is used for, from the database (by ingredient combination). */
+  use?: string;
+}
+
+export interface AnalysedItem {
+  raw: string;
+  name: Field<string>;
+  match: {
+    status: MatchStatus;
+    why: string;
+    best?: Candidate;
+    alternatives: Candidate[];
+    /** Brand unclear, but every close match has these ingredients. */ consensus?: string;
+  };
+  form: Field<string | undefined>;
+  strength: Field<string | undefined>;
+  times: Field<string[]>;
+  frequency?: string;
+  units: Field<number | undefined>;
+  durationDays: Field<number | undefined>;
+  meal: Field<string | undefined>;
+  ingredients?: Ingredient[];
+  /** Problems found by the checks, most serious first. */
+  checks: { level: "danger" | "caution" | "info"; text: string }[];
+}
+
+const ANTIBIOTICS = [
+  "penicillin",
+  "cephalosporin",
+  "sulfonamide",
+  "macrolide",
+  "fluoroquinolone",
+  "tetracycline",
+  "nitroimidazole",
+];
+
+const candidate = (e: MedEntry): Candidate => ({
+  name: e.name,
+  composition: e.composition.map((c) => `${c.name}${c.strength ? ` ${c.strength}` : ""}`).join(" + "),
+  form: e.form,
+  ingredients: ingredientsOf(e),
+  use: usedFor(e.composition.map((c) => c.name)),
+});
+
+const sameTimes = (a: string[], b: string[]) =>
+  a.length === b.length && [...a].sort().every((t, i) => t === [...b].sort()[i]);
+const num = (s?: string) => /(\d+(?:\.\d+)?)/.exec(s ?? "")?.[1];
+
+export function analyseItem(ai: PrescriptionItem): AnalysedItem {
+  const raw = (
+    ai.raw ||
+    [ai.name, ai.strength, ai.frequency, ai.durationDays ? `x${ai.durationDays}d` : "", ai.instructions]
+      .filter(Boolean)
+      .join(" ")
+  ).trim();
+  const rules = readLine(raw);
+  const checks: AnalysedItem["checks"] = [];
+
+  // ---- Duration (decoded before strength: "1mo" must never become "1 mg")
+  let durationDays: Field<number | undefined>;
+  const aiDays = ai.durationDays && ai.durationDays > 0 ? ai.durationDays : undefined;
+  if (rules.durationDays) {
+    durationDays =
+      aiDays === rules.durationDays.value
+        ? { value: aiDays, status: "confirmed", why: rules.durationDays.why }
+        : {
+            value: rules.durationDays.value,
+            status: aiDays ? "corrected" : "confirmed",
+            why: rules.durationDays.why + (aiDays ? ` (AI read ${aiDays} days)` : ""),
+          };
+  } else
+    durationDays = aiDays
+      ? { value: aiDays, status: "ai", why: "AI's reading; the duration wasn't found in the written line" }
+      : { value: undefined, status: "missing" };
+
+  // ---- Strength
+  let strength: Field<string | undefined>;
+  const aiStrength = ai.strength?.trim() || undefined;
+  if (rules.strength) {
+    strength =
+      aiStrength && num(aiStrength) === num(rules.strength.value)
+        ? { value: aiStrength, status: "confirmed" }
+        : {
+            value: rules.strength.value,
+            status: aiStrength ? "corrected" : "confirmed",
+            why: rules.strength.why + (aiStrength ? ` (AI read "${aiStrength}")` : ""),
+          };
+  } else if (aiStrength && rules.durationDays && num(aiStrength) === num(rules.durationDays.from)) {
+    strength = {
+      value: undefined,
+      status: "corrected",
+      why: `"${rules.durationDays.from}" is a duration, not a strength (AI read it as "${aiStrength}")`,
+    };
+  } else strength = aiStrength ? { value: aiStrength, status: "ai" } : { value: undefined, status: "missing" };
+
+  // ---- Which medicine is it? Rules give the clean name text; the AI's name is the fallback.
+  const nameText = rules.nameText && rules.nameText.length >= 2 ? rules.nameText : ai.name;
+  const formHint = rules.form?.value ?? ai.form?.toLowerCase();
+  // "Osyplus / Calcirol" means either brand: match each and keep the most certain.
+  const options = nameText
+    .split(/\s*(?<![\d.])\/(?![\d.])\s*|\s+or\s+/i)
+    .map((o) => o.trim())
+    .filter((o) => o.length >= 2);
+  const RANK: Record<MatchStatus, number> = { exact: 3, likely: 2, unsure: 1, notfound: 0 };
+  const perOption = options.map((o) => matchMedicine(o, strength.value, formHint));
+  let m = perOption.reduce((best, cur) => (RANK[cur.status] > RANK[best.status] ? cur : best));
+  if (perOption.length > 1 && RANK[m.status] <= RANK.unsure) {
+    // Nothing certain: suggest the closest medicine for *each* brand the doctor wrote, then the rest.
+    const firsts = perOption.flatMap((o) => (o.best ? [o.best] : []));
+    const rest = perOption.flatMap((o) => o.alternatives);
+    const seen = new Set<string>();
+    const merged = [...firsts, ...rest].filter((e) => !seen.has(e.name) && seen.add(e.name));
+    m = { ...m, best: merged[0], alternatives: merged.slice(1, 6) };
+  }
+  if (m.status === "notfound" && ai.name && ai.name !== nameText) m = matchMedicine(ai.name, strength.value, formHint);
+  if (options.length > 1) {
+    checks.push({
+      level: "info",
+      text: `The doctor wrote alternatives: ${options.join(" or ")}. Either one is fine; take only one of them.`,
+    });
+  }
+  const match: AnalysedItem["match"] = {
+    status: m.status,
+    why: m.why,
+    best: m.best && candidate(m.best),
+    alternatives: m.alternatives.map(candidate),
+  };
+
+  // Brand unclear, but if the closest matches all contain the same thing, the *medicine* is still known.
+  let consensusIngredients: Ingredient[] | undefined;
+  if (m.best && (m.status === "unsure" || m.status === "likely")) {
+    const close = [m.best, ...m.alternatives].slice(0, 4);
+    const key = (e: MedEntry) =>
+      e.composition
+        .map((c) => `${c.name} ${c.strength}`)
+        .sort()
+        .join(" + ");
+    if (close.length >= 3 && close.every((e) => key(e) === key(close[0])) && key(close[0])) {
+      match.consensus = key(close[0]);
+      consensusIngredients = ingredientsOf(close[0]);
+    }
+  }
+
+  let name: Field<string>;
+  if (m.best && m.status === "exact") name = { value: m.best.name, status: "confirmed", why: m.why };
+  else if (m.best && m.status === "likely") name = { value: m.best.name, status: "corrected", why: m.why };
+  else name = { value: ai.name || nameText, status: "ai", why: m.why };
+
+  // Strength vs what the database says this medicine is sold as.
+  if (m.best && (m.status === "exact" || m.status === "likely")) {
+    const sold = m.soldStrengths;
+    const best = m.best;
+    const known = [...best.name.matchAll(/(\d+(?:\.\d+)?)/g)]
+      .map((x) => x[1])
+      .concat(best.composition.map((c) => num(c.strength) ?? ""));
+    if (strength.value && strength.status === "ai" && known.includes(num(strength.value) ?? "-")) {
+      strength = { value: strength.value, status: "confirmed", why: `Matches ${best.name} in the medicine database` };
+    }
+    if (!strength.value && m.best.composition.length === 1 && m.best.composition[0].strength) {
+      strength = {
+        value: m.best.composition[0].strength,
+        status: "database",
+        why: `${m.best.name} contains ${m.best.composition[0].name} ${m.best.composition[0].strength}`,
+      };
+    } else if (strength.value && sold.length && m.best.composition.length === 1) {
+      const n = num(strength.value);
+      if (n && !sold.some((s) => num(s) === n)) {
+        checks.push({
+          level: "caution",
+          text: `${m.best.name.split(" ")[0]} isn't sold as ${strength.value} (sold as ${sold.slice(0, 5).join(", ")}). Check the strength.`,
+        });
+        strength = { ...strength, status: strength.status === "confirmed" ? "ai" : strength.status };
+      }
+    }
+    if (m.best.discontinued)
+      checks.push({
+        level: "info",
+        text: `${m.best.name} is marked discontinued in the database. The pharmacy may give a substitute.`,
+      });
+  }
+
+  // ---- Dose times
+  const aiSchedule = scheduleFromPrescription(ai.frequency, ai.timesPerDay, ai.instructions);
+  let times: Field<string[]>;
+  let frequency = ai.frequency;
+  if (rules.times) {
+    frequency = rules.frequency?.value;
+    const agree = ai.frequency?.trim() && sameTimes(aiSchedule.times, rules.times.value);
+    times = {
+      value: rules.times.value,
+      status: agree || !ai.frequency?.trim() ? "confirmed" : "corrected",
+      why: rules.times.why + (agree || !ai.frequency?.trim() ? "" : ` (AI read "${ai.frequency}")`),
+    };
+    if (!ai.frequency?.trim() && ai.timesPerDay != null && aiSchedule.times.length !== rules.times.value.length)
+      times.status = "corrected";
+  } else if (ai.frequency?.trim()) {
+    times = {
+      value: aiSchedule.times,
+      status: "ai",
+      why: `AI read the dosing as "${ai.frequency}", which MedCycle's rules couldn't confirm from the written line`,
+    };
+  } else {
+    times = {
+      value: aiSchedule.times,
+      status: "missing",
+      why: aiSchedule.times.length ? "The dosing wasn't read; these times are a guess" : "The dosing wasn't read",
+    };
+  }
+
+  // ---- Units per dose, form, meal
+  const aiUnits = unitsFromDosage(ai.dosage) ?? aiSchedule.units;
+  const units: Field<number | undefined> = rules.units
+    ? { value: rules.units.value, status: "confirmed", why: rules.units.why }
+    : aiUnits
+      ? { value: aiUnits, status: "ai" }
+      : { value: undefined, status: "missing" };
+  const form: Field<string | undefined> = rules.form
+    ? { value: rules.form.value, status: "confirmed", why: rules.form.why }
+    : m.best?.form && m.status !== "unsure"
+      ? { value: m.best.form, status: "database" }
+      : { value: ai.form, status: ai.form ? "ai" : "missing" };
+  const meal: Field<string | undefined> = rules.meal
+    ? { value: rules.meal.value, status: "confirmed", why: rules.meal.why }
+    : ai.instructions?.trim()
+      ? { value: ai.instructions, status: "ai" }
+      : { value: undefined, status: "missing" };
+
+  // ---- Ingredients: database first, then MedCycle's built-in list
+  const ingredients =
+    consensusIngredients ??
+    (m.best && m.status !== "unsure"
+      ? ingredientsOf(m.best)
+      : (lookupIngredients(nameText, strength.value) ?? undefined));
+
+  // ---- Sense checks
+  const isAntibiotic = (ingredients ?? []).some((i) =>
+    classesOf(canonicalIngredient(i.name)).some((c) => ANTIBIOTICS.includes(c)),
+  );
+  if (isAntibiotic && !durationDays.value)
+    checks.unshift({
+      level: "danger",
+      text: "This is an antibiotic, but how many days to take it wasn't read. Antibiotic courses must be finished: check the prescription.",
+    });
+  if (isAntibiotic && times.value.length === 0)
+    checks.unshift({
+      level: "danger",
+      text: "Antibiotics are taken on a fixed schedule, not only when needed. Check the dosing.",
+    });
+  if (durationDays.value && durationDays.value > 90)
+    checks.push({ level: "caution", text: `${durationDays.value} days is unusually long. Check the duration.` });
+  const mg = parseMg(strength.value);
+  if (mg && units.value && units.value > 4)
+    checks.push({ level: "caution", text: `${units.value} units per dose is unusual. Check the dose.` });
+
+  return { raw, name, match, form, strength, times, frequency, units, durationDays, meal, ingredients, checks };
+}

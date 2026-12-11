@@ -1,0 +1,39 @@
+# MedCycle
+
+A student health and medicine take-back web app, built for the MedCycle DTL project (CS238DL, RVCE). It works on phones and laptops.
+
+## Features
+
+- **Medicines:** add by hand, barcode or pack photo. Get dose reminders and expiry alerts, and check for allergy and overdose clashes.
+- **Prescriptions:** a photo is read by Gemini, checked against rules and a medicine database, then turned into a schedule.
+- **AI assistant:** health questions answered with safety rules, plus advice on using medicines for other purposes.
+- **Hospitals & SOS:** one-tap 112/108, share your location, nearby hospitals ranked by driving time.
+- **Dispose & return:** disposal guidance, collection points, QR drop-off passes and hostel pickups.
+- **Smart boxes:** dashboard for the ESP32 collection boxes (`POST /api/box`).
+- **Treatment lab:** what your logged medicines can be used for, everyday and in an emergency. Each use comes with picture steps, sources and an evidence level. Medicines marked "Not needed" are researched from PubChem.
+- **Sick leave:**
+  - A leave application issued instantly from your prescription.
+  - A certificate signed by the doctor on the prescription.
+  - A certificate signed by a health-centre doctor.
+
+  Doctors sign through a one-time email or WhatsApp link, and colleges verify by QR code.
+
+## Run it
+
+```bash
+npm install
+cp .env.example .env.local   # add your Gemini key
+npm run dev                  # http://localhost:3000
+```
+
+Get a free Gemini key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey). Everything except the AI features works without one. Optional settings are explained in `.env.example`: email/WhatsApp for certificates, and staff/doctor PINs.
+
+## How it's built
+
+- Next.js 16, React 19, Tailwind CSS 4, TypeScript.
+- **Personal data** (medicines, prescriptions, profile) stays on the device, in `localStorage` and IndexedDB.
+- **Shared data** (boxes, returns, certificates) is kept in `.data/` on the server. Use a real database for deployment.
+- **Free services:** Google Gemini, OpenStreetMap/Overpass, OSRM and PubChem.
+- **Medicine database:** in `data/` (MIT licence).
+
+`npm run lint` and `npm run format` keep the code tidy.
