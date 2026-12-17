@@ -347,6 +347,10 @@ function matchOne(name: string, strength?: string, form?: string): MedMatch {
   if (top.firstD === 0 && top.allWords && top.numberOk && formOk) {
     status = "exact";
     why = `Found "${top.e.name}" in the medicine database.`;
+  } else if (top.firstD === 0 && !formOk && form) {
+    // Same name but a different form (eye ointment for eye drops): a different product, so never swap it in.
+    status = "unsure";
+    why = `"${top.e.name}" is a ${top.e.form}, but a ${form} was written. Pick the right one or check the pack.`;
   } else if (top.firstD <= 1 && gap >= 1.5 && (top.firstD === 0 || (q[0].length >= 5 && top.allWords && formOk))) {
     // A spelling correction must fit every written word and the form, or it stays "unsure".
     // Short words ("Aliz") are one letter away from too many brands to be confident.
@@ -360,4 +364,40 @@ function matchOne(name: string, strength?: string, form?: string): MedMatch {
     why = `"${name}" could be several medicines. Pick the right one.`;
   }
   return { status, best: strip(top.e), alternatives: distinct.slice(1).map(strip), why, soldStrengths };
+}
+
+let generics: Map<string, MedEntry> | undefined;
+
+/**
+ * A generic (ingredient) name such as "Loratadine" or "Ibuprofen", spelling slips allowed ("Tetacycline").
+ * Returns the ingredient and a representative single-ingredient product, so no brand needs picking.
+ */
+export function genericMedicine(text: string): { ingredient: string; entry: MedEntry; exact: boolean } | undefined {
+  if (!generics) {
+    generics = new Map();
+    for (const e of load().entries) {
+      if (e.composition.length !== 1 || e.discontinued) continue;
+      const k = e.composition[0].name.toLowerCase();
+      if (k.length >= 5 && !generics.has(k)) generics.set(k, e);
+    }
+  }
+  const words = text
+    .toLowerCase()
+    .replace(/[^a-z ]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 5);
+  for (const w of words) {
+    const hit = generics.get(w);
+    if (hit) return { ingredient: hit.composition[0].name, entry: hit, exact: true };
+  }
+  // One or two letters off, only for longer words (short ones are too close to each other).
+  for (const w of words) {
+    if (w.length < 7) continue;
+    const near = [...generics.keys()].filter((k) => Math.abs(k.length - w.length) <= 2 && lev(w, k, 2) <= 2);
+    if (near.length === 1) {
+      const entry = generics.get(near[0])!;
+      return { ingredient: entry.composition[0].name, entry, exact: false };
+    }
+  }
+  return undefined;
 }

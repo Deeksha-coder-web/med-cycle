@@ -67,8 +67,9 @@ const PACK_SCHEMA: Schema = {
 const PROMPTS = {
   prescription: `Read this medical prescription (it may be handwritten, typical of Indian clinics).
 For every medicine, first copy its whole line exactly as written into "raw" (this is checked by other software, so do not tidy it), then extract dose, frequency and duration.
-A number followed by "mo", "m", "wk" or "d" is a duration (1mo = 1 month), not a strength. Expand common Indian shorthand:
-1-0-1 = twice a day (morning & night), 1-1-1 / TDS = three times, BD = twice, OD = once, HS = at bedtime, SOS = only when needed (timesPerDay 0), AC = before food, PC = after food.
+In "raw", keep durations exactly as written, including doctors' fractions: "5/7" (5 days), "1/52" (1 week), "1/12" (1 month). Never rewrite them as "5d".
+A number followed by "mo", "m", "wk" or "d" is a duration (1mo = 1 month), not a strength. Expand common shorthand:
+1-0-1 = twice a day (morning & night), 1-1-1 / TDS = three times, QDS = four times, BD = twice, OD / daily = once, HS / nocte = at bedtime, SOS / PRN = only when needed (timesPerDay 0), AC = before food, PC = after food, "c" with a bar = with.
 Do not guess: if a word is unclear, give your best reading and list it in "unreadable".
 If the image is not a prescription, return an empty medicines list and explain in "unreadable".`,
   pack: `Read this photo of a medicine strip, box or bottle. Extract the details printed on it.

@@ -1,6 +1,6 @@
 import "server-only";
 import { canonicalIngredient, classesOf, lookupIngredients, parseMg } from "./drugs";
-import { ingredientsOf, matchMedicine, usedFor, type MatchStatus, type MedEntry } from "./meddb";
+import { genericMedicine, ingredientsOf, matchMedicine, usedFor, type MatchStatus, type MedEntry } from "./meddb";
 import { scheduleFromPrescription, unitsFromDosage } from "./prescriptions";
 import { readLine } from "./rxrules";
 import type { Ingredient, PrescriptionItem } from "./types";
@@ -177,6 +177,27 @@ export function analyseItem(ai: PrescriptionItem): AnalysedItem {
   else if (m.best && m.status === "likely") name = { value: m.best.name, status: "corrected", why: m.why };
   else name = { value: ai.name || nameText, status: "ai", why: m.why };
 
+  // A generic name ("Tabs Loratadine", "Tetacycline") is already a known medicine: no brand to pick.
+  let genericIngredients: Ingredient[] | undefined;
+  if (m.status !== "exact") {
+    const g = genericMedicine(`${nameText} ${ai.name ?? ""}`);
+    // An exact generic beats a spelling-corrected brand ("Loratadine" is not "Lortadin").
+    if (g && (g.exact || m.status !== "likely")) {
+      const title = g.ingredient.charAt(0).toUpperCase() + g.ingredient.slice(1);
+      const written = /\b(eye|ear|nasal)\b.*$/i.exec(ai.name ?? nameText)?.[0];
+      name = {
+        value: written ? `${title} ${written.toLowerCase()}` : title,
+        status: g.exact ? "confirmed" : "corrected",
+        why: g.exact
+          ? `${title} is a generic medicine name (the ingredient itself), so any brand of it will do.`
+          : `"${ai.name || nameText}" looks like a spelling slip for ${title}, a generic medicine name.`,
+      };
+      match.status = g.exact ? "exact" : "likely";
+      match.why = name.why!;
+      genericIngredients = [{ name: g.ingredient, mg: parseMg(strength.value ?? "") ?? undefined }];
+    }
+  }
+
   // Strength vs what the database says this medicine is sold as.
   if (m.best && (m.status === "exact" || m.status === "likely")) {
     const sold = m.soldStrengths;
@@ -258,6 +279,7 @@ export function analyseItem(ai: PrescriptionItem): AnalysedItem {
 
   // ---- Ingredients: database first, then MedCycle's built-in list
   const ingredients =
+    genericIngredients ??
     consensusIngredients ??
     (m.best && m.status !== "unsure"
       ? ingredientsOf(m.best)

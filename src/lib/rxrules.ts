@@ -30,7 +30,7 @@ export interface RuleReading {
 }
 
 const FORM_WORDS: [RegExp, MedForm][] = [
-  [/^(tab|tabs|tablet|tablets|ts|t)\.?$/i, "tablet"],
+  [/^(tab|tabs|tablet|tablets|tbs|tbl|tabl|ts|t)\.?$/i, "tablet"],
   [/^(cap|caps|capsule|capsules|c)\.?$/i, "capsule"],
   [/^(syp|syr|syrup|susp|suspension)\.?$/i, "syrup"],
   [/^(inj|injection)\.?$/i, "injection"],
@@ -53,6 +53,9 @@ const FREQ: { re: RegExp; label: string; times: string[] | null; why: string }[]
   { re: /\b(bd|bid)\b/i, label: "BD", times: [SLOT_TIMES.morning, SLOT_TIMES.night], why: "BD = twice a day" },
   { re: /\b(hs)\b/i, label: "HS", times: [SLOT_TIMES.bedtime], why: "HS = at bedtime" },
   { re: /\b(od|qd)\b/i, label: "OD", times: [SLOT_TIMES.morning], why: "OD = once a day" },
+  { re: /\bnocte\b/i, label: "nocte", times: [SLOT_TIMES.bedtime], why: "nocte = at night" },
+  { re: /\bmane\b/i, label: "mane", times: [SLOT_TIMES.morning], why: "mane = in the morning" },
+  { re: /\bdaily\b/i, label: "daily", times: [SLOT_TIMES.morning], why: "daily = once a day" },
   {
     re: /\bonce (a|daily|per) ?day\b|\bonce daily\b/i,
     label: "once daily",
