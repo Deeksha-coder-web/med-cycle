@@ -526,6 +526,11 @@ function ReviewItem({
                             In medicine database ·{" "}
                             {ingredients.map((x) => `${x.name}${x.mg ? ` ${x.mg} mg` : ""}`).join(" + ")}
                           </Badge>
+                        ) : match?.foreign && r.tags.name?.status !== "you" ? (
+                          <Badge tone="amber">
+                            AI: brand of {match.foreign.composition}
+                            {match.foreign.country ? ` (${match.foreign.country})` : ""} · check the pack
+                          </Badge>
                         ) : match?.consensus && r.tags.name?.status !== "you" ? (
                           <Badge tone="amber">Brand unclear · but every close match is {match.consensus}</Badge>
                         ) : match?.status === "likely" ? (
@@ -550,9 +555,11 @@ function ReviewItem({
                           (match.best || match.alternatives.length > 0) && (
                             <div>
                               <p className="mb-1 text-xs text-slate-600">
-                                {match.status === "likely"
-                                  ? "Not this one? Other close matches:"
-                                  : "Did you mean one of these? Pick the one on your strip or ask the pharmacist."}
+                                {match.foreign
+                                  ? "If your strip shows one of these instead, pick it:"
+                                  : match.status === "likely"
+                                    ? "Not this one? Other close matches:"
+                                    : "Did you mean one of these? Pick the one on your strip or ask the pharmacist."}
                               </p>
                               <div className="flex flex-wrap gap-1.5">
                                 {[

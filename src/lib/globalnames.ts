@@ -1,0 +1,98 @@
+/**
+ * Medicine names used outside India. The same drug often has a different generic name in the US (USAN),
+ * the UK (BAN) and the WHO list (INN), and the UK writes some combinations as "co-" names.
+ * Each name maps to the spelling MedCycle's Indian medicine database uses.
+ */
+
+/** Other name → the Indian database's spelling. */
+export const SYNONYMS: Record<string, string> = {
+  // US names
+  acetaminophen: "paracetamol",
+  apap: "paracetamol",
+  albuterol: "salbutamol",
+  levalbuterol: "levosalbutamol",
+  epinephrine: "adrenaline",
+  norepinephrine: "noradrenaline",
+  amoxicillin: "amoxycillin",
+  cephalexin: "cefalexin",
+  glyburide: "glibenclamide",
+  meperidine: "pethidine",
+  isoproterenol: "isoprenaline",
+  cyclosporine: "ciclosporin",
+  cyclosporin: "ciclosporin",
+  rifampin: "rifampicin",
+  phenobarbital: "phenobarbitone",
+  scopolamine: "hyoscine",
+  butylscopolamine: "hyoscine butylbromide",
+  "scopolamine butylbromide": "hyoscine butylbromide",
+  mesalamine: "mesalazine",
+  phytonadione: "phytomenadione",
+  "vitamin k": "phytomenadione",
+  "vitamin k1": "phytomenadione",
+  cromolyn: "sodium cromoglycate",
+  "cromolyn sodium": "sodium cromoglycate",
+  levothyroxine: "thyroxine",
+  "l-thyroxine": "thyroxine",
+  "acetylsalicylic acid": "aspirin",
+  "acetyl salicylic acid": "aspirin",
+  "aluminum hydroxide": "aluminium hydroxide",
+  // UK and WHO (INN) names
+  frusemide: "furosemide",
+  lignocaine: "lidocaine",
+  amethocaine: "tetracaine",
+  dothiepin: "dosulepin",
+  clomifene: "clomiphene",
+  aciclovir: "acyclovir",
+  valaciclovir: "valacyclovir",
+  benzhexol: "trihexyphenidyl",
+  meclozine: "meclizine",
+  chlorphenamine: "chlorpheniramine maleate",
+  chlorpheniramine: "chlorpheniramine maleate",
+  dicycloverine: "dicyclomine",
+  ethinylestradiol: "ethinyl estradiol",
+  oestradiol: "estradiol",
+  "glyceryl trinitrate": "nitroglycerin",
+  gtn: "nitroglycerin",
+  thiamazole: "methimazole",
+  sulphamethoxazole: "sulfamethoxazole",
+  sulphasalazine: "sulfasalazine",
+  guaiphenesin: "guaifenesin",
+  simeticone: "simethicone",
+  beclometasone: "beclomethasone dipropionate",
+  "sodium valproate": "sodium valproate",
+  bendrofluazide: "bendroflumethiazide",
+  colecalciferol: "cholecalciferol",
+  "ferrous sulphate": "ferrous sulfate",
+  "salbutamol sulphate": "salbutamol",
+};
+
+/** Combination names (mostly UK "co-" names) → their ingredients, in the Indian database's spelling. */
+export const COMBOS: Record<string, string[]> = {
+  "co-amoxiclav": ["amoxycillin", "clavulanic acid"],
+  coamoxiclav: ["amoxycillin", "clavulanic acid"],
+  "co-trimoxazole": ["sulfamethoxazole", "trimethoprim"],
+  cotrimoxazole: ["sulfamethoxazole", "trimethoprim"],
+  "co-codamol": ["codeine", "paracetamol"],
+  "co-careldopa": ["carbidopa", "levodopa"],
+  "co-beneldopa": ["benserazide", "levodopa"],
+  "co-dydramol": ["dihydrocodeine", "paracetamol"],
+  "co-magaldrox": ["aluminium hydroxide", "magnesium hydroxide"],
+  "co-danthramer": ["dantron", "poloxamer"],
+  ors: ["sodium chloride", "potassium chloride", "sodium citrate", "dextrose"],
+  "oral rehydration salts": ["sodium chloride", "potassium chloride", "sodium citrate", "dextrose"],
+};
+
+/** DDInter entries that are foods, plants or gases, not things written on a prescription as a medicine. */
+export const NOT_MEDICINES = new Set([
+  "caffeine",
+  "clove",
+  "ethanol",
+  "garlic",
+  "ginger",
+  "ginseng",
+  "kava",
+  "nicotine",
+  "opium",
+  "oxygen",
+  "urea",
+]);

@@ -1,5 +1,6 @@
 import { Type, type Schema } from "@google/genai";
 import { errorMessage, generate, getGemini, missingKeyResponse } from "@/lib/gemini";
+import { identifyForeignBrands } from "@/lib/foreignbrands";
 import { analyseItem } from "@/lib/rxanalyse";
 import type { PrescriptionData } from "@/lib/types";
 
@@ -112,6 +113,8 @@ export async function POST(req: Request) {
     if (mode !== "prescription") return Response.json({ data });
     // MedCycle's own checking step: rules + medicine database, per medicine.
     const analysis = ((data as PrescriptionData).medicines ?? []).map(analyseItem);
+    const written = ((data as PrescriptionData).medicines ?? []).map((m) => m.name ?? "");
+    await identifyForeignBrands(ai, analysis, written); // brands sold outside India
     return Response.json({ data, analysis, model: res.modelVersion });
   } catch (err) {
     return Response.json({ error: errorMessage(err) }, { status: 502 });

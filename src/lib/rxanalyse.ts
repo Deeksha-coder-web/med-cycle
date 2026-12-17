@@ -42,6 +42,8 @@ export interface AnalysedItem {
     best?: Candidate;
     alternatives: Candidate[];
     /** Brand unclear, but every close match has these ingredients. */ consensus?: string;
+    /** A brand sold outside India, identified by the AI (not in the database): check the pack. */
+    foreign?: { brand: string; country?: string; composition: string };
   };
   form: Field<string | undefined>;
   strength: Field<string | undefined>;
@@ -183,18 +185,22 @@ export function analyseItem(ai: PrescriptionItem): AnalysedItem {
     const g = genericMedicine(`${nameText} ${ai.name ?? ""}`);
     // An exact generic beats a spelling-corrected brand ("Loratadine" is not "Lortadin").
     if (g && (g.exact || m.status !== "likely")) {
-      const title = g.ingredient.charAt(0).toUpperCase() + g.ingredient.slice(1);
+      const title = g.label.charAt(0).toUpperCase() + g.label.slice(1);
       const written = /\b(eye|ear|nasal)\b.*$/i.exec(ai.name ?? nameText)?.[0];
+      const means = g.ingredients.join(" + ");
       name = {
         value: written ? `${title} ${written.toLowerCase()}` : title,
         status: g.exact ? "confirmed" : "corrected",
-        why: g.exact
-          ? `${title} is a generic medicine name (the ingredient itself), so any brand of it will do.`
-          : `"${ai.name || nameText}" looks like a spelling slip for ${title}, a generic medicine name.`,
+        why: !g.exact
+          ? `"${ai.name || nameText}" looks like a spelling slip for ${title}${g.via ? ` (${means})` : ""}.`
+          : g.via
+            ? `${title} is the international name for ${means}, so any brand of it will do.`
+            : `${title} is a generic medicine name (the ingredient itself), so any brand of it will do.`,
       };
       match.status = g.exact ? "exact" : "likely";
       match.why = name.why!;
-      genericIngredients = [{ name: g.ingredient, mg: parseMg(strength.value ?? "") ?? undefined }];
+      const mg = g.ingredients.length === 1 ? (parseMg(strength.value ?? "") ?? undefined) : undefined;
+      genericIngredients = g.ingredients.map((n) => ({ name: n, mg }));
     }
   }
 
