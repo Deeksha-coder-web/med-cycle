@@ -1,6 +1,14 @@
 import "server-only";
 import { canonicalIngredient, classesOf, lookupIngredients, parseMg } from "./drugs";
-import { genericMedicine, ingredientsOf, matchMedicine, usedFor, type MatchStatus, type MedEntry } from "./meddb";
+import {
+  genericMedicine,
+  ingredientsOf,
+  matchMedicine,
+  normalizeName,
+  usedFor,
+  type MatchStatus,
+  type MedEntry,
+} from "./meddb";
 import { scheduleFromPrescription, unitsFromDosage } from "./prescriptions";
 import { readLine } from "./rxrules";
 import { usBrand } from "./usbrands";
@@ -57,6 +65,10 @@ export interface AnalysedItem {
   /** Problems found by the checks, most serious first. */
   checks: { level: "danger" | "caution" | "info"; text: string }[];
 }
+
+/** Medicines where a misread name could do serious harm: pregnancy, hormones, narrow-margin, controlled and cancer drugs. */
+const HIGH_RISK =
+  /mifepristone|misoprostol|ulipristal|levonorgestrel|norethisterone|norethindrone|medroxyprogesterone|dydrogesterone|estradiol|ethinyl|isotretinoin|thalidomide|methotrexate|warfarin|acenocoumarol|insulin|glimepiride|glibenclamide|gliclazide|glipizide|digoxin|lithium|amiodarone|phenytoin|carbamazepine|valpro|tacrolimus|cyclophosphamide|tamoxifen|letrozole|clomiphene|isoxsuprine|tramadol|tapentadol|morphine|codeine|oxycodone|fentanyl|buprenorphine|alprazolam|clonazepam|diazepam|lorazepam|zolpidem|nitrazepam|haloperidol|olanzapine|quetiapine|risperidone|potassium chloride|colchicine|dexamethasone|prednisolone|methylprednisolone|betamethasone/i;
 
 const ANTIBIOTICS = [
   "penicillin",
@@ -134,7 +146,9 @@ export function analyseItem(ai: PrescriptionItem): AnalysedItem {
   const options = nameText
     .split(/\s*(?<![\d.])\/(?![\d.])\s*|\s+or\s+/i)
     .map((o) => o.trim())
-    .filter((o) => o.length >= 2);
+    // Each alternative must look like a name: "times/d" or "1/2" is dosing, not "either brand".
+    .filter((o) => /[a-z]{3}/i.test(o.replace(/\b(times?|day|daily|d|wk|week|month)\b/gi, "")));
+  if (!options.length) options.push(nameText);
   const RANK: Record<MatchStatus, number> = { exact: 3, likely: 2, unsure: 1, notfound: 0 };
   const perOption = options.map((o) => matchMedicine(o, strength.value, formHint));
   let m = perOption.reduce((best, cur) => (RANK[cur.status] > RANK[best.status] ? cur : best));
@@ -147,6 +161,38 @@ export function analyseItem(ai: PrescriptionItem): AnalysedItem {
     m = { ...m, best: merged[0], alternatives: merged.slice(1, 6) };
   }
   if (m.status === "notfound" && ai.name && ai.name !== nameText) m = matchMedicine(ai.name, strength.value, formHint);
+
+  // A line with no dose, frequency, strength, form or duration may be a note ("Plan: FESS"), not a medicine.
+  const noDosing =
+    !rules.form &&
+    !rules.times &&
+    !rules.strength &&
+    !rules.durationDays &&
+    !rules.frequency &&
+    !ai.strength?.trim() &&
+    !ai.timesPerDay &&
+    !ai.durationDays &&
+    !ai.frequency?.trim();
+  if (m.status === "likely" && noDosing) {
+    m = {
+      ...m,
+      status: "unsure",
+      why: `"${nameText}" has no dose written with it, so it may not be a medicine at all. Check the line.`,
+    };
+  }
+  // A guessed spelling must never land on a medicine that is dangerous to take by mistake.
+  const guessed =
+    m.status === "likely" &&
+    m.best &&
+    normalizeName(m.best.name)[0] !== normalizeName(nameText).filter((t) => t.length > 1 && !/^\d+$/.test(t))[0];
+  const risky = guessed && m.best ? m.best.composition.find((c) => HIGH_RISK.test(c.name)) : undefined;
+  if (risky && m.best) {
+    m = {
+      ...m,
+      status: "unsure",
+      why: `The closest spelling is ${m.best.name}, which contains ${risky.name}: a medicine that must not be taken by mistake. Check the strip or ask the pharmacist.`,
+    };
+  }
   if (options.length > 1) {
     checks.push({
       level: "info",

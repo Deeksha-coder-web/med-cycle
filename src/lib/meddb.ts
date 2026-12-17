@@ -263,6 +263,11 @@ export function matchMedicine(name: string, strength?: string, form?: string): M
 function matchOne(name: string, strength?: string, form?: string): MedMatch {
   const db = load();
   const q = normalizeName(name);
+  // Bullets and Latin marks before the name ("O Toneferon", "S 1 dd") are not part of it.
+  while (q.length > 1 && (q[0].length === 1 || /^\d+$/.test(q[0]))) q.shift();
+  if (!/[a-z]{2}/.test(q[0])) {
+    return { status: "notfound", alternatives: [], why: "No medicine name was read.", soldStrengths: [] };
+  }
   const strengthNum = /(\d+(?:\.\d+)?)/.exec(strength ?? "")?.[1];
   if (!q.length) return { status: "notfound", alternatives: [], why: "No medicine name was read.", soldStrengths: [] };
 
