@@ -1,7 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, Bot, FileText, Hospital, Phone, Pill, Recycle, ScrollText, type LucideIcon } from "lucide-react";
+import {
+  ArrowRight,
+  Bot,
+  FileText,
+  FlaskConical,
+  Hospital,
+  Phone,
+  Pill,
+  Recycle,
+  ScrollText,
+  type LucideIcon,
+} from "lucide-react";
 import { DoseList, useTodayDoses } from "@/components/DoseList";
 import { PharmacyLabel } from "@/components/PharmacyLabel";
 import { IntakeToday } from "@/components/Safety";
@@ -14,6 +25,7 @@ const ACTIONS: { href: string; label: string; hint: string; icon: LucideIcon }[]
   { href: "/assistant", label: "Ask a question", hint: "AI health assistant", icon: Bot },
   { href: "/hospitals", label: "Nearest hospital", hint: "Sorted by driving time", icon: Hospital },
   { href: "/records", label: "Certificates", hint: "Medical leave records", icon: FileText },
+  { href: "/lab", label: "Reuse a medicine", hint: "Other uses before you throw it", icon: FlaskConical },
   { href: "/disposal?tab=return", label: "Return medicines", hint: "Safe take-back", icon: Recycle },
 ];
 

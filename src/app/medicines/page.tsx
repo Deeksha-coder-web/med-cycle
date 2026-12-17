@@ -9,6 +9,7 @@ import {
   AlertOctagon,
   Bell,
   BellOff,
+  FlaskConical,
   Pencil,
   Pill,
   Plus,
@@ -77,6 +78,10 @@ function Medicines() {
   function setStatus(id: string, status: MedStatus) {
     // Marking "not needed" starts research into other household uses (shown in Treatment lab).
     const med = medicines.find((m) => m.id === id);
+    if (status === "not-needed" && med && planFor(med).uses.length + (med.research?.uses.length ?? 0) > 0)
+      setNotice(`${med.name} moved to Not needed. Tap "Reuse it" to see what else it can do.`);
+    else if (status === "not-needed" && med && planFor(med).autoResearch && !med.research)
+      setNotice(`${med.name} moved to Not needed. Checking what else it can be used for…`);
     if (status === "not-needed" && med && !med.research && planFor(med).autoResearch) {
       researchMedicine(med).then((research) =>
         setMedicines((prev) => prev.map((m) => (m.id === id ? withResearch(m, research) : m))),
@@ -181,14 +186,10 @@ function Medicines() {
         </Card>
       </div>
 
-      {hydrated && active.length > 0 && (
-        <Card className="mb-5">
-          <h2 className="mb-1 text-lg font-semibold">Interactions</h2>
-          <p className="mb-3 text-xs text-slate-500">
-            Checks every medicine you take against the others, and against alcohol.
-          </p>
-          <Interactions meds={active.map(toInput)} />
-        </Card>
+      {hydrated && active.length > 1 && (
+        <div className="mb-5 empty:hidden">
+          <Interactions meds={active.map(toInput)} title="Interactions" />
+        </div>
       )}
 
       <Card className="mb-5">
@@ -264,6 +265,41 @@ function ExpiryBadge({ expiry }: { expiry?: string }) {
   return <Badge tone="green">Exp {formatDate(expiry)}</Badge>;
 }
 
+/** Uses Treatment lab can show for this medicine; null while research is still running. */
+function reuseCount(med: Medicine): number | null {
+  const plan = planFor(med);
+  const expired = expiryState(med.expiry) === "expired";
+  const verified = plan.uses.filter((u) => !expired || u.afterExpiry.ok).length;
+  const researched = med.research?.status === "done" ? med.research.uses.length : 0;
+  if (!verified && !researched && med.status === "not-needed" && plan.autoResearch && !med.research) return null;
+  return verified + researched;
+}
+
+/** "Other uses" link into Treatment lab: the reuse ideas, one tap from every medicine. */
+function ReuseLink({ med }: { med: Medicine }) {
+  const n = reuseCount(med);
+  if (n === 0) return null;
+  const expired = expiryState(med.expiry) === "expired";
+  const plan = planFor(med);
+  const titles = [
+    ...plan.uses.filter((u) => !expired || u.afterExpiry.ok).sort((a) => (a.case === "emergency" ? -1 : 1)),
+    ...(med.research?.status === "done" ? med.research.uses : []),
+  ].map((u) => u.title);
+  return (
+    <Link
+      href={`/lab?med=${med.id}`}
+      className="mt-2 flex items-start gap-1.5 text-sm font-medium text-teal-800 underline-offset-2 hover:underline"
+    >
+      <FlaskConical size={14} className="mt-0.5 shrink-0" />
+      <span>
+        {n === null
+          ? "Finding other uses…"
+          : `${n > 1 ? "Other uses" : "Other use"}: ${titles[0]}${n > 1 ? ` (+${n - 1} more)` : ""}`}
+      </span>
+    </Link>
+  );
+}
+
 function MedicineCard({
   med,
   onEdit,
@@ -312,6 +348,7 @@ function MedicineCard({
           <AlertOctagon size={14} className="mt-px shrink-0" /> {a.title}
         </p>
       ))}
+      {med.status !== "disposed" && <ReuseLink med={med} />}
       {med.status !== "disposed" && <CdscoCheck med={med} />}
       <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
         <Route size={13} />
@@ -349,9 +386,22 @@ function MedicineCard({
         )}
         {med.status === "not-needed" && (
           <>
+            {reuseCount(med) !== 0 && (
+              <Link
+                href={`/lab?med=${med.id}`}
+                className="inline-flex items-center gap-2 rounded-sm bg-teal-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-800"
+              >
+                <FlaskConical size={14} /> Reuse it
+              </Link>
+            )}
             <Link
               href={`/disposal?med=${med.id}`}
-              className="inline-flex items-center gap-2 rounded-sm bg-teal-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-800"
+              className={cn(
+                "inline-flex items-center gap-2 rounded-sm px-3 py-1.5 text-sm font-medium",
+                reuseCount(med) !== 0
+                  ? "border border-slate-900 hover:bg-slate-100"
+                  : "bg-teal-700 text-white hover:bg-teal-800",
+              )}
             >
               <Recycle size={14} /> How to dispose
             </Link>

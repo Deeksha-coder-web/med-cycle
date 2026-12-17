@@ -317,7 +317,6 @@ export function BeforeYouBuy() {
           <WarningList warnings={warnings.filter((w) => w.level !== "info")} />
           {result.ingredients && (
             <Interactions
-              compact
               focus="__new"
               meds={[
                 ...medicines.filter((m) => m.status === "active").map(toInput),

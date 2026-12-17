@@ -72,14 +72,9 @@ export default function PharmacistPage() {
           </ul>
         )}
 
-        {current.length > 1 && (
-          <>
-            <h2 className="mt-5 border-b-2 border-slate-900 pb-1 text-xl">Interactions found</h2>
-            <div className="mt-2">
-              <Interactions compact meds={current.map(toInput)} />
-            </div>
-          </>
-        )}
+        <div className="mt-5 empty:hidden">
+          <Interactions meds={current.map(toInput)} title="Interactions to check" />
+        </div>
 
         <h2 className="mt-5 border-b-2 border-slate-900 pb-1 text-xl">My question</h2>
         <textarea

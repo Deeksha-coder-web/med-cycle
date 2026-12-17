@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertOctagon, AlertTriangle, ShieldCheck } from "lucide-react";
+import { AlertOctagon } from "lucide-react";
 import type { CdscoResult } from "@/lib/cdscomatch";
 import type { Medicine } from "@/lib/types";
 
@@ -52,78 +52,23 @@ export function CdscoCheck({ med }: { med: Medicine }) {
   }, [med]);
   if (!r) return null;
 
-  const lines: { tone: "red" | "amber"; text: string }[] = [];
-  for (const a of r.batch) {
-    lines.push({
-      tone: "red",
-      text:
-        a.k === "spurious"
-          ? `Batch ${a.batch} was reported as possibly fake (spurious) by ${a.by}, ${month(a.mon)}. Don't take it: return it and tell the pharmacy.`
-          : `Batch ${a.batch} failed a government quality test (${a.by}, ${month(a.mon)}): ${a.why.replace(/\s*\.$/, "")}. Don't take it: return it and get a different batch.`,
-    });
-  }
-  const b = r.banned;
-  if (b) {
-    const notice = `${b.notice}${b.date ? `, ${b.date.split("-").reverse().join(".")}` : ""}`;
-    if (b.status === "banned" && !b.qualified)
-      lines.push({
-        tone: "red",
-        text: `This combination is banned in India (${notice}). Ask your doctor for an alternative and return this one.`,
-      });
-    else if (b.status === "banned")
-      lines.push({
-        tone: "amber",
-        text: `This combination is banned only as "${b.qualified}" (${notice}). Check your pack; other forms and strengths are allowed.`,
-      });
-    else if (b.status === "review")
-      lines.push({
-        tone: "amber",
-        text: `This combination was banned in 2016, then sent back for expert review by the Supreme Court. It's still sold; ask your doctor if a single-ingredient medicine would do.`,
-      });
-    else
-      lines.push({
-        tone: "amber",
-        text: `This combination was banned (${notice}), but a court has paused the ban.`,
-      });
-  }
-
-  if (lines.length)
-    return (
-      <div className="mt-2 space-y-1">
-        {lines.map((l) => (
-          <p
-            key={l.text}
-            className={
-              l.tone === "red"
-                ? "flex items-start gap-1.5 rounded-md bg-red-50 px-2 py-1.5 text-xs text-red-800"
-                : "flex items-start gap-1.5 rounded-md bg-amber-50 px-2 py-1.5 text-xs text-amber-900"
-            }
-          >
-            {l.tone === "red" ? (
-              <AlertOctagon size={14} className="mt-px shrink-0" />
-            ) : (
-              <AlertTriangle size={14} className="mt-px shrink-0" />
-            )}
-            <span>
-              {l.text} <span className="opacity-70">Source: CDSCO.</span>
-            </span>
-          </p>
-        ))}
-      </div>
-    );
-
-  const c = r.coverage;
+  // Only definite problems are shown: a batch named in an alert, or a combination banned in every form.
+  // Clean results, narrow (form/strength-specific) bans and bans under court review stay quiet.
+  const lines: string[] = r.batch.map((a) =>
+    a.k === "spurious"
+      ? `Batch ${a.batch} was reported as possibly fake (CDSCO, ${month(a.mon)}). Return it to the pharmacy.`
+      : `Batch ${a.batch} failed a government quality test (CDSCO, ${month(a.mon)}). Swap it for another batch.`,
+  );
+  if (r.banned?.status === "banned" && !r.banned.qualified)
+    lines.push("This combination is banned in India (CDSCO). Ask your doctor for an alternative.");
+  if (!lines.length) return null;
   return (
-    <p className="mt-1 flex items-start gap-1.5 text-xs text-slate-500">
-      <ShieldCheck size={13} className="mt-px shrink-0" />
-      <span>
-        {r.ingredients.length
-          ? "CDSCO: not a banned combination"
-          : "CDSCO: ingredients unknown, so bans weren't checked"}
-        {r.batchChecked
-          ? `; batch ${med.batch} isn't in ${c.alertCount.toLocaleString("en-IN")} quality alerts (${month(c.alertsFrom)} to ${month(c.alertsTo)}).`
-          : ". Add the batch number (Edit) to check it against quality alerts."}
-      </span>
-    </p>
+    <div className="mt-2 space-y-1">
+      {lines.map((l) => (
+        <p key={l} className="flex items-start gap-1.5 text-xs text-red-800">
+          <AlertOctagon size={13} className="mt-px shrink-0" /> {l}
+        </p>
+      ))}
+    </div>
   );
 }
