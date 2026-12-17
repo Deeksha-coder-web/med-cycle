@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { ArrowLeft, Printer } from "lucide-react";
+import { Interactions, toInput } from "@/components/Interactions";
 import { formatMg } from "@/lib/drugs";
 import { useHydrated, useStore } from "@/lib/store";
 import { formatDate, formatTime } from "@/lib/utils";
@@ -69,6 +70,15 @@ export default function PharmacistPage() {
               </li>
             ))}
           </ul>
+        )}
+
+        {current.length > 1 && (
+          <>
+            <h2 className="mt-5 border-b-2 border-slate-900 pb-1 text-xl">Interactions found</h2>
+            <div className="mt-2">
+              <Interactions compact meds={current.map(toInput)} />
+            </div>
+          </>
         )}
 
         <h2 className="mt-5 border-b-2 border-slate-900 pb-1 text-xl">My question</h2>

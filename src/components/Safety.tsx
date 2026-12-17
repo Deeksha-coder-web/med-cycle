@@ -1,5 +1,6 @@
 "use client";
 
+import { Interactions, toInput } from "@/components/Interactions";
 import { useState } from "react";
 import Link from "next/link";
 import { AlertOctagon, AlertTriangle, Info, Loader2, Plus, Search, ShieldCheck, Sparkles, X } from "lucide-react";
@@ -241,14 +242,17 @@ export function BeforeYouBuy() {
     }
   }
 
-  const names = new Set((result?.ingredients ?? []).map((i) => i.name));
+  // "Already have it" means a medicine with the same name, or one containing everything this one does.
+  // A partial overlap (e.g. both contain paracetamol) is a double-dose warning instead, shown below.
+  const names = (result?.ingredients ?? []).map((i) => i.name.toLowerCase());
   const matches =
     q && result
-      ? medicines.filter(
-          (m) =>
-            m.status !== "disposed" &&
-            (m.name.toLowerCase().includes(q.toLowerCase()) || m.ingredients?.some((i) => names.has(i.name))),
-        )
+      ? medicines.filter((m) => {
+          if (m.status === "disposed") return false;
+          if (m.name.toLowerCase().includes(q.toLowerCase())) return true;
+          const has = new Set(m.ingredients?.map((i) => i.name.toLowerCase()) ?? []);
+          return names.length > 0 && names.every((n) => has.has(n));
+        })
       : [];
   const usable = matches.filter((m) => expiryState(m.expiry) !== "expired");
 
@@ -297,7 +301,7 @@ export function BeforeYouBuy() {
           ) : (
             <Notice tone="teal">
               <span className="flex items-center gap-2">
-                <ShieldCheck size={16} /> Nothing like this in your cabinet.
+                <ShieldCheck size={16} /> You don&apos;t already have this medicine.
               </span>
             </Notice>
           )}
@@ -311,6 +315,16 @@ export function BeforeYouBuy() {
             </p>
           )}
           <WarningList warnings={warnings.filter((w) => w.level !== "info")} />
+          {result.ingredients && (
+            <Interactions
+              compact
+              focus="__new"
+              meds={[
+                ...medicines.filter((m) => m.status === "active").map(toInput),
+                { id: "__new", name: q, ingredients: result.ingredients.map((i) => i.name) },
+              ]}
+            />
+          )}
         </div>
       )}
     </div>

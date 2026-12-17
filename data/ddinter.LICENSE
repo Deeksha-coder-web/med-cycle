@@ -1,0 +1,7 @@
+data/ddinter.json is derived from DDInter (https://ddinter.scbdd.com), the drug-drug interaction
+database by Xiong G. et al., Nucleic Acids Research 2022;50(D1):D1200-D1207.
+
+It is licensed under Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
+(https://creativecommons.org/licenses/by-nc-sa/4.0/). Changes made: only pairs graded Major or
+Moderate are kept, duplicates across the ATC files are merged (highest grade kept), and drug
+names are stored with their DDInter IDs.

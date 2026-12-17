@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { CdscoCheck } from "@/components/CdscoCheck";
 import { DoseList } from "@/components/DoseList";
+import { Interactions, toInput } from "@/components/Interactions";
 import { emptyMedicine, MedicineForm } from "@/components/MedicineForm";
 import { BeforeYouBuy, IntakeToday, useSafety } from "@/components/Safety";
 import { Badge, Button, Card, Empty, Modal, Notice, PageHeader } from "@/components/ui";
@@ -51,6 +52,7 @@ function Medicines() {
   const [settings, setSettings] = useStore("settings");
   const [doses, setDoses] = useStore("doses");
   const [tab, setTab] = useState<MedStatus>("active");
+  const active = useMemo(() => medicines.filter((m) => m.status === "active"), [medicines]);
   const [editing, setEditing] = useState<Medicine | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -178,6 +180,16 @@ function Medicines() {
           {hydrated && <IntakeToday />}
         </Card>
       </div>
+
+      {hydrated && active.length > 0 && (
+        <Card className="mb-5">
+          <h2 className="mb-1 text-lg font-semibold">Interactions</h2>
+          <p className="mb-3 text-xs text-slate-500">
+            Checks every medicine you take against the others, and against alcohol.
+          </p>
+          <Interactions meds={active.map(toInput)} />
+        </Card>
+      )}
 
       <Card className="mb-5">
         <h2 className="text-lg font-semibold">Before you buy</h2>
