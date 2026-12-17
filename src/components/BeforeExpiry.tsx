@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ChevronDown, ExternalLink, Loader2, PackageCheck, Search, Siren, Sparkles } from "lucide-react";
 import { Pictogram } from "./Pictogram";
 import { Badge, Button } from "./ui";
-import { researchMedicine } from "@/lib/research";
+import { researchMedicine, withResearch } from "@/lib/research";
 import { planFor, type AiUse, type Source, type Step, type Use } from "@/lib/reuse";
 import { useHydrated, useStore } from "@/lib/store";
 import type { Medicine } from "@/lib/types";
@@ -33,7 +33,7 @@ export function BeforeExpiry() {
     started.current.add(m.id);
     setRunning((s) => new Set(s).add(m.id));
     const result = await researchMedicine(m);
-    setMedicines((prev) => prev.map((x) => (x.id === m.id ? { ...x, research: result } : x)));
+    setMedicines((prev) => prev.map((x) => (x.id === m.id ? withResearch(x, result) : x)));
     setRunning((s) => {
       const n = new Set(s);
       n.delete(m.id);
@@ -126,8 +126,8 @@ function MedCard({
 
       {open && (
         <div className="space-y-4 border-t-2 border-slate-900 p-3">
-          {everyday.length > 0 && <Group title="Everyday" uses={everyday} />}
           {emergency.length > 0 && <Group title="In an emergency" uses={emergency} emergency />}
+          {everyday.length > 0 && <Group title="Everyday" uses={everyday} />}
           {blockedByExpiry.map((u) => (
             <p key={u.title} className="text-sm text-slate-600">
               <span className="font-medium">{u.title}:</span> {u.afterExpiry.note}
@@ -160,7 +160,11 @@ function MedCard({
                 </p>
               ) : m.research ? (
                 <p className="text-xs text-slate-500">
-                  {ai.length ? "Researched from PubChem" : "Researched: nothing practical and safe found"}
+                  {ai.length
+                    ? "Researched from PubChem"
+                    : plan.uses.length
+                      ? "Researched for more uses: nothing else found"
+                      : "Researched: nothing practical and safe found"}
                   {m.research.model && /lite/i.test(m.research.model) ? " (quick check by a backup model)" : ""}.{" "}
                   <button onClick={onResearch} className="underline">
                     Research again

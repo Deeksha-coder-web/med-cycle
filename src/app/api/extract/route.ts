@@ -105,7 +105,7 @@ export async function POST(req: Request) {
           temperature: 0, // as repeatable as possible: same photo, same reading
         },
       },
-      25_000,
+      mode === "pack" ? 10_000 : 25_000, // printed packs are quick to read; handwriting needs longer
     );
     const data = JSON.parse(res.text ?? "{}");
     if (mode !== "prescription") return Response.json({ data });

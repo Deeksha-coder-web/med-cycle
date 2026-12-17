@@ -4,7 +4,7 @@ A student health and medicine take-back web app, built for the MedCycle DTL proj
 
 ## Features
 
-- **Medicines:** add by hand, barcode or pack photo. Get dose reminders and expiry alerts, and check for allergy and overdose clashes.
+- **Medicines:** add by hand, barcode or pack photo. Get dose reminders and expiry alerts, and check for allergy and overdose clashes. Each medicine is checked against CDSCO's banned combinations and its batch against CDSCO quality alerts. "Show to pharmacist" gives a printable summary.
 - **Prescriptions:** a photo is read by Gemini, checked against rules and a medicine database, then turned into a schedule.
 - **AI assistant:** health questions answered with safety rules, plus advice on using medicines for other purposes.
 - **Hospitals & SOS:** one-tap 112/108, share your location, nearby hospitals ranked by driving time.
@@ -26,7 +26,7 @@ cp .env.example .env.local   # add your Gemini key
 npm run dev                  # http://localhost:3000
 ```
 
-Get a free Gemini key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey). Everything except the AI features works without one. Optional settings are explained in `.env.example`: email/WhatsApp for certificates, and staff/doctor PINs.
+Get a free Gemini key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey). Everything except the AI features works without one. Optional settings are explained in `.env.example`: email/WhatsApp for certificates, and staff/doctor PINs. The doctor console (`/doctor`) shows which ones are still missing and can send a test email.
 
 ## How it's built
 
@@ -35,5 +35,6 @@ Get a free Gemini key at [aistudio.google.com/apikey](https://aistudio.google.co
 - **Shared data** (boxes, returns, certificates) is kept in `.data/` on the server. Use a real database for deployment.
 - **Free services:** Google Gemini, OpenStreetMap/Overpass, OSRM and PubChem.
 - **Medicine database:** in `data/` (MIT licence).
+- **CDSCO data:** `data/cdsco-banned-fdc.json` (Section 26A bans up to June 2026) and `data/cdsco-nsq.json` (12 months of not-of-standard-quality and spurious drug alerts), from [cdsco.gov.in](https://cdsco.gov.in). Refresh them every few months.
 
 `npm run lint` and `npm run format` keep the code tidy.

@@ -1,11 +1,24 @@
 "use client";
 
-import { researchMedicine } from "@/lib/research";
+import { researchMedicine, withResearch } from "@/lib/research";
 import { planFor } from "@/lib/reuse";
 import { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertOctagon, Bell, BellOff, Pencil, Pill, Plus, Recycle, Route, Trash2, Undo2 } from "lucide-react";
+import {
+  AlertOctagon,
+  Bell,
+  BellOff,
+  Pencil,
+  Pill,
+  Plus,
+  Recycle,
+  Route,
+  Stethoscope,
+  Trash2,
+  Undo2,
+} from "lucide-react";
+import { CdscoCheck } from "@/components/CdscoCheck";
 import { DoseList } from "@/components/DoseList";
 import { emptyMedicine, MedicineForm } from "@/components/MedicineForm";
 import { BeforeYouBuy, IntakeToday, useSafety } from "@/components/Safety";
@@ -64,7 +77,7 @@ function Medicines() {
     const med = medicines.find((m) => m.id === id);
     if (status === "not-needed" && med && !med.research && planFor(med).autoResearch) {
       researchMedicine(med).then((research) =>
-        setMedicines((prev) => prev.map((m) => (m.id === id ? { ...m, research } : m))),
+        setMedicines((prev) => prev.map((m) => (m.id === id ? withResearch(m, research) : m))),
       );
     }
     setMedicines((prev) =>
@@ -129,11 +142,17 @@ function Medicines() {
         title="Medicines"
         subtitle="Track what you have, when to take it, and when it expires."
         action={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={toggleReminders}>
               {hydrated && settings.remindersOn ? <Bell size={16} /> : <BellOff size={16} />}
               {hydrated && settings.remindersOn ? "Reminders on" : "Turn on reminders"}
             </Button>
+            <Link
+              href="/pharmacist"
+              className="inline-flex min-h-11 items-center gap-2 rounded-sm border border-slate-900 px-4 py-2.5 text-sm font-medium"
+            >
+              <Stethoscope size={16} /> Show to pharmacist
+            </Link>
             <Button onClick={() => router.push("/medicines?add=1")}>
               <Plus size={16} /> Add
             </Button>
@@ -281,6 +300,7 @@ function MedicineCard({
           <AlertOctagon size={14} className="mt-px shrink-0" /> {a.title}
         </p>
       ))}
+      {med.status !== "disposed" && <CdscoCheck med={med} />}
       <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
         <Route size={13} />
         <span className="flex gap-0.5">

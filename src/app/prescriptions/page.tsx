@@ -2,17 +2,17 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, CheckCircle2, Loader2, Plus, ScrollText, Sparkles, Trash2, X } from "lucide-react";
+import { AlertTriangle, Camera, CheckCircle2, Loader2, Plus, ScrollText, Sparkles, Trash2, X } from "lucide-react";
 import { PhotoInput } from "@/components/PhotoInput";
 import { WarningList } from "@/components/Safety";
 import { Badge, Button, Card, Empty, Input, Notice, PageHeader } from "@/components/ui";
-import { analysePrescription } from "@/lib/api";
+import { analysePrescription, readPack } from "@/lib/api";
 import type { AnalysedItem, Candidate, FieldStatus } from "@/lib/rxanalyse";
 import { allergyMatches, duplicateWarnings, lookupIngredients } from "@/lib/drugs";
 import { compressImage, saveFile } from "@/lib/files";
 import { courseProgress, scheduleFromPrescription, unitsFromDosage } from "@/lib/prescriptions";
 import { useHydrated, useStore } from "@/lib/store";
-import type { HealthRecord, Ingredient, Medicine, PrescriptionData, PrescriptionItem } from "@/lib/types";
+import type { HealthRecord, Ingredient, Medicine, PackData, PrescriptionData, PrescriptionItem } from "@/lib/types";
 import { cn, formatDate, formatTime, isoDate, toForm, uid } from "@/lib/utils";
 
 type FieldKey = "name" | "strength" | "times" | "units" | "durationDays" | "instructions";
@@ -305,6 +305,27 @@ function ReviewItem({
         return { ...r, ...patch, tags };
       }),
     });
+  /** The handwriting couldn't be matched: use what's printed on the strip the pharmacy gave instead. */
+  const fromPack = (i: number, d: PackData) =>
+    onChange({
+      rows: rows.map((r, j) =>
+        j === i
+          ? {
+              ...r,
+              name: d.name || r.name,
+              strength: d.strength || r.strength,
+              form: d.form || r.form,
+              ingredients: d.ingredients?.length ? d.ingredients : r.ingredients,
+              tags: {
+                ...r.tags,
+                name: { status: "you", why: "Read from the strip" },
+                ...(d.strength ? { strength: { status: "you" as const, why: "Read from the strip" } } : {}),
+              },
+              analysis: r.analysis && { ...r.analysis, match: { ...r.analysis.match, status: "exact" } },
+            }
+          : r,
+      ),
+    });
   const pick = (i: number, c: Candidate) =>
     onChange({
       rows: rows.map((r, j) =>
@@ -556,6 +577,8 @@ function ReviewItem({
                               </div>
                             </div>
                           )}
+                        {((match && match.status !== "exact" && r.tags.name?.status !== "you") ||
+                          (!match && !ingredients)) && <StripReader onRead={(d) => fromPack(i, d)} />}
                       </div>
                       <div className="mt-2 grid grid-cols-2 gap-2 pl-6 sm:grid-cols-4">
                         <Small
@@ -892,6 +915,42 @@ function Small({
         {label} <FieldTag tag={tag} />
       </span>
       <Input type={type} value={value ?? ""} onChange={(e) => onChange(e.target.value)} className="py-1.5" />
+    </label>
+  );
+}
+
+/** "Photograph the strip": reads the printed name, strength and ingredients when the handwriting can't be matched. */
+function StripReader({ onRead }: { onRead: (d: PackData) => void }) {
+  const [state, setState] = useState<"idle" | "reading" | "failed">("idle");
+  return (
+    <label className="inline-flex cursor-pointer items-center gap-1.5 border border-slate-900 px-2 py-1 text-xs font-medium hover:bg-slate-100">
+      {state === "reading" ? <Loader2 size={13} className="animate-spin" /> : <Camera size={13} />}
+      {state === "reading"
+        ? "Reading the strip…"
+        : state === "failed"
+          ? "Couldn't read it. Try a sharper photo"
+          : "Have the medicine? Photograph the strip"}
+      <input
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="sr-only"
+        disabled={state === "reading"}
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          setState("reading");
+          try {
+            const d = await readPack(file);
+            if (!d.name && !d.ingredients?.length) throw new Error("nothing read");
+            onRead(d);
+            setState("idle");
+          } catch {
+            setState("failed");
+          }
+        }}
+      />
     </label>
   );
 }

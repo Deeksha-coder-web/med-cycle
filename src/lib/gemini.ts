@@ -53,28 +53,47 @@ function isTransient(err: unknown) {
 
 type Params = Omit<GenerateContentParameters, "model">;
 
+/**
+ * Models that just failed (out of quota, overloaded or hanging) are tried last for a while, so
+ * every request doesn't wait for the same timeout again. Kept across hot reloads.
+ */
+const g = globalThis as unknown as { __geminiCooldown?: Map<string, number> };
+const cooldown = (g.__geminiCooldown ??= new Map());
+const COOL_MS = { quota: 15 * 60_000, busy: 30 * 60_000 };
+
+function cool(model: string, err: unknown) {
+  const msg = err instanceof Error ? err.message : String(err);
+  cooldown.set(model, Date.now() + (/quota|RESOURCE_EXHAUSTED|429/i.test(msg) ? COOL_MS.quota : COOL_MS.busy));
+}
+
+const cooling = (model: string) => (cooldown.get(model) ?? 0) > Date.now();
+
 /** Runs `call` on the main model; if it is busy or slow, runs it again on the fallback model. */
 async function withFallback<T>(
   params: Params,
   timeoutMs: number,
   call: (p: GenerateContentParameters) => Promise<T>,
 ): Promise<T> {
-  const models = [...new Set([GEMINI_MODEL, ...GEMINI_FALLBACK_MODELS])];
+  const all = [...new Set([GEMINI_MODEL, ...GEMINI_FALLBACK_MODELS])];
+  // Healthy models first, in the usual order; recently failed ones only as a last resort.
+  const models = [...all.filter((m) => !cooling(m)), ...all.filter(cooling)];
   let last: unknown;
-  for (const [i, model] of models.entries()) {
+  for (const model of models) {
     try {
       const result = await call({
         ...params,
         model,
-        config: { ...params.config, abortSignal: AbortSignal.timeout(i === 0 ? timeoutMs : timeoutMs * 2) },
+        config: { ...params.config, abortSignal: AbortSignal.timeout(timeoutMs) },
       });
-      if (i > 0) console.info(`[gemini] answered by fallback ${model}`);
+      cooldown.delete(model);
+      if (model !== GEMINI_MODEL) console.info(`[gemini] answered by fallback ${model}`);
       if (result && typeof result === "object" && "modelVersion" in result && !result.modelVersion)
         Object.assign(result, { modelVersion: model });
       return result;
     } catch (err) {
       last = err;
       if (!isTransient(err)) throw err;
+      cool(model, err);
       console.warn(
         `[gemini] ${model} unavailable (${err instanceof Error ? err.message.slice(0, 80) : err}); trying next model.`,
       );

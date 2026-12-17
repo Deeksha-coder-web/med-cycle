@@ -9,7 +9,8 @@ async function extract<T>(mode: "prescription" | "pack", file: Blob): Promise<T>
 }
 
 async function extractRaw(mode: "prescription" | "pack", file: Blob) {
-  const image = await blobToDataUrl(await compressImage(file));
+  // Printed pack text stays readable when smaller, which uploads and reads faster.
+  const image = await blobToDataUrl(await compressImage(file, mode === "pack" ? 1280 : 1600));
   const res = await fetch("/api/extract", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
