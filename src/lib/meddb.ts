@@ -89,6 +89,9 @@ const NOISE = new Set([
   "respules",
   "rotacap",
   "inhaler",
+  "puff",
+  "puffs",
+  "neb",
   "and",
   "with",
   "the",
@@ -198,6 +201,9 @@ const KIND: Record<string, string> = {
   ointment: "topical",
   gel: "topical",
   lotion: "topical",
+  inhaler: "inhaled",
+  respules: "inhaled",
+  rotacap: "inhaled",
 };
 function sameKind(a?: string, b?: string) {
   if (!a || !b) return true;
@@ -268,7 +274,12 @@ function matchOne(name: string, strength?: string, form?: string): MedMatch {
   if (!/[a-z]{2}/.test(q[0])) {
     return { status: "notfound", alternatives: [], why: "No medicine name was read.", soldStrengths: [] };
   }
-  const strengthNum = /(\d+(?:\.\d+)?)/.exec(strength ?? "")?.[1];
+  // "5ml" written on a syrup line is the dose to take, not the product's strength.
+  const isVolume = (x: string) => /^\s*\d+(?:\.\d+)?\s*ml\s*$/i.test(x);
+  const strengthNum = isVolume(strength ?? "") ? undefined : /(\d+(?:\.\d+)?)/.exec(strength ?? "")?.[1];
+  const volumes = new Set(
+    [...name.toLowerCase().matchAll(/(\d+(?:\.\d+)?)\s*(?:ml|puffs?|drops?|units?|tsp)\b/g)].map((x) => x[1]),
+  );
   if (!q.length) return { status: "notfound", alternatives: [], why: "No medicine name was read.", soldStrengths: [] };
 
   // 1. Candidate brands: same first word, or a close spelling of it.
@@ -306,7 +317,7 @@ function matchOne(name: string, strength?: string, form?: string): MedMatch {
           score -= 1.5;
         }
       }
-      const wanted = [...q.filter((w) => /^\d/.test(w)), ...(strengthNum ? [strengthNum] : [])];
+      const wanted = [...q.filter((w) => /^\d/.test(w) && !volumes.has(w)), ...(strengthNum ? [strengthNum] : [])];
       const entryNums = new Set([...e.numbers, ...strengthsOf(e).map((s) => /(\d+(?:\.\d+)?)/.exec(s)?.[1] ?? "")]);
       let numberOk = true;
       for (const n of wanted) {
@@ -317,7 +328,7 @@ function matchOne(name: string, strength?: string, form?: string): MedMatch {
         }
       }
       if (form && e.form === form) score += 1;
-      if (!sameKind(form, e.form)) score -= 1;
+      if (!sameKind(form, e.form)) score -= 3; // a syrup is not the inhaler that was written
       score -= Math.max(0, e.tokens.length - q.length) * 0.3; // prefer the plain version over "… Kid Syrup"
       if (e.discontinued) score -= 2;
       scored.push({ e, score, firstD, allWords, numberOk });
@@ -388,8 +399,10 @@ function genericIndex() {
     const k = e.composition[0].name.toLowerCase();
     if (k.length >= 4 && !g.has(k)) g.set(k, { ingredients: [k] });
   }
-  for (const [alt, ind] of Object.entries(SYNONYMS))
+  for (const [alt, ind] of Object.entries(SYNONYMS)) {
     if (!g.has(alt)) g.set(alt, { ingredients: [ind], via: `${alt} is another name for ${ind}` });
+    if (!g.has(ind)) g.set(ind, { ingredients: [ind] });
+  }
   for (const [alt, parts] of Object.entries(COMBOS))
     g.set(alt, { ingredients: parts, via: `${alt} = ${parts.join(" + ")}` });
   // International generic names from DDInter (drugs not sold in India, or under their US name).
@@ -430,6 +443,9 @@ export function genericMedicine(
     for (let i = 0; i + words <= toks.length && !best; i++) {
       const phrase = toks.slice(i, i + words).join(" ");
       if (phrase.length >= 3 && g.has(phrase)) best = phrase;
+      // A name split in two ("Hydroxy Chloroquine", "Levo Cetirizine") is one medicine, not the second half.
+      const joined = words === 2 ? phrase.replace(" ", "") : "";
+      if (!best && joined.length >= 8 && g.has(joined)) best = joined;
     }
     if (best) break;
   }

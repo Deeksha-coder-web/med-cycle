@@ -67,8 +67,12 @@ export interface AnalysedItem {
 }
 
 /** Medicines where a misread name could do serious harm: pregnancy, hormones, narrow-margin, controlled and cancer drugs. */
+/** Words in a medicine line that aren't part of the name. */
+const NOT_NAME =
+  /^(gtt|gum|paint|mouth|wash|gargle|spray|nasal|eye|ear|neb|respules|inhaler|powder|solution|liquid|emulsion|massage|drops?|tabs?|tablets?|caps?|capsules?|syp|syr|syrup|susp|inj|injection|cream|gel|ointment|oint|lotion|sachet|plus|forte|kid|kids|junior|adult|paed|ped|sr|er|xr|mr|cr|ds|od|bd|tds|tid|qid|sos|prn|stat|daily|nocte|mane|with|and|for|the|days?|weeks?|mg|mcg|ml|units?|trpf)$/;
+
 const HIGH_RISK =
-  /mifepristone|misoprostol|ulipristal|levonorgestrel|norethisterone|norethindrone|medroxyprogesterone|dydrogesterone|estradiol|ethinyl|isotretinoin|thalidomide|methotrexate|warfarin|acenocoumarol|insulin|glimepiride|glibenclamide|gliclazide|glipizide|digoxin|lithium|amiodarone|phenytoin|carbamazepine|valpro|tacrolimus|cyclophosphamide|tamoxifen|letrozole|clomiphene|isoxsuprine|tramadol|tapentadol|morphine|codeine|oxycodone|fentanyl|buprenorphine|alprazolam|clonazepam|diazepam|lorazepam|zolpidem|nitrazepam|haloperidol|olanzapine|quetiapine|risperidone|potassium chloride|colchicine|dexamethasone|prednisolone|methylprednisolone|betamethasone/i;
+  /mifepristone|misoprostol|ulipristal|levonorgestrel|norethisterone|norethindrone|medroxyprogesterone|dydrogesterone|estradiol|ethinyl|isotretinoin|thalidomide|methotrexate|warfarin|acenocoumarol|insulin|glimepiride|glibenclamide|gliclazide|glipizide|digoxin|lithium|amiodarone|phenytoin|carbamazepine|valpro|tacrolimus|cyclophosphamide|tamoxifen|letrozole|clomiphene|isoxsuprine|tramadol|tapentadol|morphine|codeine|oxycodone|fentanyl|buprenorphine|alprazolam|clonazepam|diazepam|lorazepam|zolpidem|nitrazepam|haloperidol|olanzapine|quetiapine|risperidone|potassium chloride|colchicine|dexamethasone|prednisolone|methylprednisolone|betamethasone|deflazacort|hydrocortisone|triamcinolone|fludrocortisone/i;
 
 const ANTIBIOTICS = [
   "penicillin",
@@ -140,7 +144,18 @@ export function analyseItem(ai: PrescriptionItem): AnalysedItem {
   } else strength = aiStrength ? { value: aiStrength, status: "ai" } : { value: undefined, status: "missing" };
 
   // ---- Which medicine is it? Rules give the clean name text; the AI's name is the fallback.
-  const nameText = rules.nameText && rules.nameText.length >= 2 ? rules.nameText : ai.name;
+  // Old pharmacy Latin ("Ext. Belladonnae", "Pulv. Opii", "Ac. Nit. Hyd.") says how it's made, not a brand.
+  const LATIN = /^(?:ext|extr|tr|tinct|pulv|aq|spts?|spir|elix|ac|liq|mist|inf|ung|syrupi|emuls?|pil|sol|lin)\.\s*/i;
+  const delatin = (s: string) => s.replace(LATIN, "");
+  // A continuation line ("100mg IV OD x 4 days") has no name of its own: the AI's name for it is the one to use.
+  const shares = (a: string, b: string) => {
+    const w = (x: string) => (x.toLowerCase().match(/[a-z]{3,}/g) ?? []).map((t) => t.slice(0, 4));
+    const bw = w(b);
+    return w(a).some((t) => bw.includes(t));
+  };
+  const ruleName = rules.nameText && rules.nameText.length >= 2 ? rules.nameText : undefined;
+  const nameText = delatin(ruleName && (!ai.name || shares(ruleName, ai.name)) ? ruleName : ai.name || ruleName || "");
+  const aiName = ai.name ? delatin(ai.name) : ai.name;
   const formHint = rules.form?.value ?? ai.form?.toLowerCase();
   // "Osyplus / Calcirol" means either brand: match each and keep the most certain.
   const options = nameText
@@ -160,7 +175,29 @@ export function analyseItem(ai: PrescriptionItem): AnalysedItem {
     const merged = [...firsts, ...rest].filter((e) => !seen.has(e.name) && seen.add(e.name));
     m = { ...m, best: merged[0], alternatives: merged.slice(1, 6) };
   }
-  if (m.status === "notfound" && ai.name && ai.name !== nameText) m = matchMedicine(ai.name, strength.value, formHint);
+  if (m.status === "notfound" && aiName && aiName !== nameText) m = matchMedicine(aiName, strength.value, formHint);
+  // Only the first word matches ("Hp Novalgin" → "HP Kit", "RB Tone Kid" → "RB-Cold"), or the AI read a
+  // different name than the one matched: not good enough to call it the same medicine.
+  if (m.status === "likely" && m.best) {
+    const bestToks = normalizeName(m.best.name);
+    const near = (t: string) => bestToks.some((b) => b.startsWith(t) || t.startsWith(b));
+    const q = normalizeName(nameText).filter((t) => /^[a-z]+$/.test(t));
+    const aiToks = normalizeName(aiName ?? "").filter((t) => /^[a-z]+$/.test(t) && !NOT_NAME.test(t));
+    const unmatched = aiToks.slice(1).filter((t) => t.length >= 3 && !near(t));
+    const aiDisagrees = aiToks.length > 0 && aiToks[0].length >= 3 && !near(aiToks[0]);
+    if (q.length && bestToks.includes(q[0]) && (unmatched.length || aiDisagrees)) {
+      m = {
+        ...m,
+        status: "unsure",
+        why: `Only part of "${aiName || nameText}" matches ${m.best.name}. Check the strip.`,
+      };
+      // The AI's own reading of the name may still be a clean match.
+      if (aiDisagrees) {
+        const byAi = matchMedicine(aiName!, strength.value, formHint);
+        if (byAi.status === "exact" || byAi.status === "likely") m = byAi;
+      }
+    }
+  }
 
   // A line with no dose, frequency, strength, form or duration may be a note ("Plan: FESS"), not a medicine.
   const noDosing =
@@ -229,7 +266,7 @@ export function analyseItem(ai: PrescriptionItem): AnalysedItem {
   // A generic name ("Tabs Loratadine", "Tetacycline") is already a known medicine: no brand to pick.
   let genericIngredients: Ingredient[] | undefined;
   if (m.status !== "exact") {
-    const g = genericMedicine(`${nameText} ${ai.name ?? ""}`);
+    const g = genericMedicine(`${nameText} ${aiName ?? ""}`);
     // An exact generic beats a spelling-corrected brand ("Loratadine" is not "Lortadin").
     if (g && (g.exact || m.status !== "likely")) {
       const title = g.label.charAt(0).toUpperCase() + g.label.slice(1);
@@ -253,7 +290,7 @@ export function analyseItem(ai: PrescriptionItem): AnalysedItem {
 
   // A US brand (FDA list): "Tylenol", "Advil", "Ventolin HFA". Beats a look-alike Indian spelling correction.
   if (!genericIngredients && m.status !== "exact") {
-    const written = ai.name || nameText;
+    const written = aiName || nameText;
     const us = usBrand(written);
     const known = us?.ingredients.map((x) => genericMedicine(x));
     if (us && known && known.every((k) => k?.exact)) {

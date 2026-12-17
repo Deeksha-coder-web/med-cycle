@@ -63,6 +63,7 @@ export const SYNONYMS: Record<string, string> = {
   bendrofluazide: "bendroflumethiazide",
   colecalciferol: "cholecalciferol",
   "ferrous sulphate": "ferrous sulfate",
+  feso4: "ferrous sulfate",
   "salbutamol sulphate": "salbutamol",
 };
 

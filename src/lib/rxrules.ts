@@ -37,12 +37,13 @@ const FORM_WORDS: [RegExp, MedForm][] = [
   [/^(gtt|drops?|drp)\.?$/i, "drops"],
   [/^(oint|ointment|cream|crm|gel|lotion)\.?$/i, "cream"],
   [/^(gargle|garg|gar)\.?$/i, "gargle"],
-  [/^(inh|inhaler|rotacap|puff|puffs)\.?$/i, "inhaler"],
+  [/^(inh|inhaler|rotacap|puff|puffs|neb|nebs|nebulisation|nebulization|nebulise|nebulize|respules?)\.?$/i, "inhaler"],
   [/^(sachet|sach|pwd|powder)\.?$/i, "sachet"],
 ];
 
 const FREQ: { re: RegExp; label: string; times: string[] | null; why: string }[] = [
-  { re: /\b(sos|prn|stat)\b/i, label: "SOS", times: [], why: "SOS = only when needed" },
+  { re: /\b(sos|prn)\b/i, label: "SOS", times: [], why: "SOS = only when needed" },
+  { re: /\bstat\b/i, label: "STAT", times: [], why: "STAT = one dose straight away, not a regular dose" },
   { re: /\b(qid|qds)\b/i, label: "QID", times: ["08:00", "12:00", "16:00", "21:00"], why: "QID = four times a day" },
   {
     re: /\b(tds|tid)\b/i,
@@ -139,7 +140,8 @@ export function readLine(raw: string): RuleReading {
   };
 
   // Form: the first word is usually Tab / Cap / Syp…
-  const first = /^\s*(\d+[).]\s*)?([A-Za-z]+\.?)/.exec(line);
+  // "T-Minic", "C-Pink": a letter joined to the name is part of the brand, not "Tab"/"Cap".
+  const first = /^\s*(\d+[).]\s*)?([A-Za-z]+\.?)(?![-\w])/.exec(line);
   if (first) {
     const hit = FORM_WORDS.find(([re]) => re.test(first[2]));
     if (hit) {
