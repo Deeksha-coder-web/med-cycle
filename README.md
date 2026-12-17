@@ -1,6 +1,6 @@
 # MedCycle
 
-A student health and medicine take-back web app, built for the MedCycle DTL project (CS238DL, RVCE). It works on phones and laptops.
+A student health and medicine take-back web app, built for the MedCycle DTL project (CS238DL, RVCE). It works on phones and laptops, and installs as an app (PWA).
 
 ## Features
 
@@ -17,6 +17,8 @@ A student health and medicine take-back web app, built for the MedCycle DTL proj
   - A certificate signed by a health-centre doctor.
 
   Doctors sign through a one-time email or WhatsApp link, and colleges verify by QR code.
+
+- **Installable app:** "Install app" on Android/Chrome/Edge, or Share → Add to Home Screen on iPhone. The main screens and your data work offline; reading photos and the AI need internet.
 
 ## Run it
 
@@ -38,5 +40,7 @@ Get a free Gemini key at [aistudio.google.com/apikey](https://aistudio.google.co
 - **CDSCO data:** `data/cdsco-banned-fdc.json` (Section 26A bans up to June 2026) and `data/cdsco-nsq.json` (12 months of not-of-standard-quality and spurious drug alerts), from [cdsco.gov.in](https://cdsco.gov.in). Refresh them every few months.
 - **US brands:** `data/us-brands.json`, built from the [openFDA](https://open.fda.gov) NDC directory (public domain).
 - **Interactions:** `data/ddinter.json` from [DDInter](https://ddinter.scbdd.com) (CC BY-NC-SA 4.0, see `data/ddinter.LICENSE`), plus a few label-based pairs DDInter lacks.
+
+- **Offline:** `public/sw.js` (service worker, production builds only). Test it with `npm run build && npm start`.
 
 `npm run lint` and `npm run format` keep the code tidy.

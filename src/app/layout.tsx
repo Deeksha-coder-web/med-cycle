@@ -4,7 +4,9 @@ import "leaflet/dist/leaflet.css";
 import "./globals.css";
 import { Appearance, APPEARANCE_SCRIPT } from "@/components/Appearance";
 import { BottomNav, Sidebar, TopBar } from "@/components/Nav";
+import { Pwa } from "@/components/Pwa";
 import { Reminders } from "@/components/Reminders";
+import { INSTALL_CAPTURE_SCRIPT } from "@/lib/pwa";
 import { Sync } from "@/components/Sync";
 
 const sans = IBM_Plex_Sans({ variable: "--font-plex-sans", weight: ["400", "500", "600"], subsets: ["latin"] });
@@ -15,11 +17,22 @@ export const metadata: Metadata = {
   title: "MedCycle",
   description:
     "Medicines, prescriptions, the nearest hospital, certificates, and safe medicine take-back for students.",
-  appleWebApp: { capable: true, title: "MedCycle" },
+  applicationName: "MedCycle",
+  appleWebApp: { capable: true, title: "MedCycle", statusBarStyle: "default" },
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }],
+  },
+  formatDetection: { telephone: false },
 };
 
 export const viewport: Viewport = {
   themeColor: "#f6f4ef",
+  // Use the whole screen on phones with a notch; the nav bars pad themselves with the safe-area insets.
+  viewportFit: "cover",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -31,6 +44,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: APPEARANCE_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: INSTALL_CAPTURE_SCRIPT }} />
       </head>
       <body className="min-h-full">
         <a
@@ -55,6 +69,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <BottomNav />
         <Appearance />
         <Reminders />
+        <Pwa />
         <Sync />
       </body>
     </html>

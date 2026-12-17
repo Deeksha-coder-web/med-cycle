@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { DoseList, useTodayDoses } from "@/components/DoseList";
 import { PharmacyLabel } from "@/components/PharmacyLabel";
+import { InstallCard } from "@/components/Pwa";
 import { IntakeToday } from "@/components/Safety";
 import { useHydrated, useStore } from "@/lib/store";
 import { expiryState, formatDate, formatTime, isoDate } from "@/lib/utils";
@@ -60,6 +61,8 @@ export default function Home() {
           <Phone size={15} aria-hidden /> Emergency 112
         </a>
       </header>
+
+      <InstallCard dismissible />
 
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         <section aria-labelledby="next-dose">
