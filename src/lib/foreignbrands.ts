@@ -39,6 +39,7 @@ export async function identifyForeignBrands(ai: GoogleGenAI, items: AnalysedItem
     .filter(
       ({ item, name }) =>
         name &&
+        !item.match.foreign &&
         // Nothing recognised it…
         ((item.name.status === "ai" && !item.ingredients?.length) ||
           // …or the database "corrected" its spelling to a different brand (Panadol → Paindol).
@@ -92,7 +93,7 @@ export async function identifyForeignBrands(ai: GoogleGenAI, items: AnalysedItem
       ...item.match,
       status: "unsure",
       why: item.name.why!,
-      foreign: { brand: a.brand, country: a.country, composition },
+      foreign: { brand: a.brand, country: a.country, composition, source: "ai" },
       // The Indian spelling-match stays on offer as "did you mean".
       best: corrected ?? item.match.best,
     };

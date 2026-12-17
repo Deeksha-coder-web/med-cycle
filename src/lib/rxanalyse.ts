@@ -3,6 +3,7 @@ import { canonicalIngredient, classesOf, lookupIngredients, parseMg } from "./dr
 import { genericMedicine, ingredientsOf, matchMedicine, usedFor, type MatchStatus, type MedEntry } from "./meddb";
 import { scheduleFromPrescription, unitsFromDosage } from "./prescriptions";
 import { readLine } from "./rxrules";
+import { usBrand } from "./usbrands";
 import type { Ingredient, PrescriptionItem } from "./types";
 
 /**
@@ -43,7 +44,7 @@ export interface AnalysedItem {
     alternatives: Candidate[];
     /** Brand unclear, but every close match has these ingredients. */ consensus?: string;
     /** A brand sold outside India, identified by the AI (not in the database): check the pack. */
-    foreign?: { brand: string; country?: string; composition: string };
+    foreign?: { brand: string; country?: string; composition: string; source?: "fda" | "ai" };
   };
   form: Field<string | undefined>;
   strength: Field<string | undefined>;
@@ -203,6 +204,40 @@ export function analyseItem(ai: PrescriptionItem): AnalysedItem {
       genericIngredients = g.ingredients.map((n) => ({ name: n, mg }));
     }
   }
+
+  // A US brand (FDA list): "Tylenol", "Advil", "Ventolin HFA". Beats a look-alike Indian spelling correction.
+  if (!genericIngredients && m.status !== "exact") {
+    const written = ai.name || nameText;
+    const us = usBrand(written);
+    const known = us?.ingredients.map((x) => genericMedicine(x));
+    if (us && known && known.every((k) => k?.exact)) {
+      const names = [...new Set(known.flatMap((k) => k!.ingredients))];
+      const composition = names.join(" + ");
+      // "tylenol pm" → "Tylenol PM", "ventolin hfa" → "Ventolin HFA"
+      const brand = us.brand
+        .split(" ")
+        .map((w, i) =>
+          i > 0 && w.length <= 3 && /^[a-z]+$/.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1),
+        )
+        .join(" ");
+      const lookalike = m.status === "likely" ? m.best : undefined;
+      name = {
+        value: brand,
+        status: "database",
+        why:
+          `${brand} is a US brand of ${composition} (US FDA drug list).` +
+          (lookalike ? ` It could also be a misreading of ${lookalike.name}.` : ""),
+      };
+      match.status = "likely";
+      match.why = name.why!;
+      match.foreign = { brand, country: "United States", composition, source: "fda" };
+      if (lookalike) match.best = candidate(lookalike);
+      const mg = names.length === 1 ? (parseMg(strength.value ?? "") ?? undefined) : undefined;
+      genericIngredients = names.map((n) => ({ name: n, mg }));
+    }
+  }
+  // Once the medicine is known by its generic or US name, the Indian brand guess no longer applies.
+  if (genericIngredients) m = { ...m, status: "unsure" };
 
   // Strength vs what the database says this medicine is sold as.
   if (m.best && (m.status === "exact" || m.status === "likely")) {

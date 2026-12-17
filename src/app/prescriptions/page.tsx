@@ -528,8 +528,9 @@ function ReviewItem({
                           </Badge>
                         ) : match?.foreign && r.tags.name?.status !== "you" ? (
                           <Badge tone="amber">
-                            AI: brand of {match.foreign.composition}
-                            {match.foreign.country ? ` (${match.foreign.country})` : ""} · check the pack
+                            {match.foreign.source === "fda"
+                              ? `US brand of ${match.foreign.composition} (FDA list) · check the pack`
+                              : `AI: brand of ${match.foreign.composition}${match.foreign.country ? ` (${match.foreign.country})` : ""} · check the pack`}
                           </Badge>
                         ) : match?.consensus && r.tags.name?.status !== "you" ? (
                           <Badge tone="amber">Brand unclear · but every close match is {match.consensus}</Badge>
