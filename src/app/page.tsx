@@ -34,7 +34,8 @@ export default function Home() {
   const hydrated = useHydrated();
   const [profile] = useStore("profile");
   const hour = new Date().getHours();
-  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  // The page is pre-built, so the time of day is only known once it's open in the browser.
+  const greeting = !hydrated ? "Hello" : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const first = profile.name.split(" ")[0];
 
   return (
