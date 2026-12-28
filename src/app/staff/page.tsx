@@ -202,8 +202,8 @@ export default function StaffPage() {
         <Card>
           <h2 className="mb-1 text-lg font-semibold">Send to treatment</h2>
           <p className="mb-3 text-sm text-slate-600">
-            Hand the collected waste to the authorised biomedical waste facility (and the leachate to the carbon
-            filter), then record the batch. Students see their medicines move to &quot;Treated&quot;.
+            Hand the collected waste to the authorised biomedical waste facility, then record the batch. Students see
+            their medicines move to &quot;Treated&quot;.
           </p>
           {overview && waiting > 0 ? (
             <TreatForm
@@ -343,11 +343,7 @@ function TreatForm({ count, onSubmit }: { count: number; onSubmit: (note: string
       }}
       className="space-y-2"
     >
-      <Input
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        placeholder="Facility / manifest no., carbon filter batch…"
-      />
+      <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Facility / manifest no." />
       <div className="flex gap-2">
         <Input
           type="number"
