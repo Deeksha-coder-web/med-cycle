@@ -47,7 +47,7 @@ export default function Home() {
           </h1>
         </div>
         <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#F3E8FD] font-bold text-[#3C096C]" aria-label={first || "Your profile"}>{first?.slice(0,1).toUpperCase() || "M"}</span>
+          <Link href="/profile" className="flex h-11 w-11 items-center justify-center rounded-full bg-[#F3E8FD] font-bold text-[#3C096C]" aria-label="Open your health profile" title="Open health profile">{first?.slice(0,1).toUpperCase() || "M"}</Link>
           <a href="tel:112" aria-label="Emergency 112" className="flex h-11 w-11 items-center justify-center rounded-full bg-red-50 text-red-700" title="Emergency 112"><Phone size={18} aria-hidden /></a>
         </div>
       </header>
