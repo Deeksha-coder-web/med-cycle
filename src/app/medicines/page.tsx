@@ -266,7 +266,6 @@ function reuseCount(med: Medicine): number | null {
 
 function ReuseLink({ med }: { med: Medicine }) {
   const n = reuseCount(med);
-  if (n === 0) return null;
   const expired = expiryState(med.expiry) === "expired";
   const plan = planFor(med);
   const titles = [
@@ -276,7 +275,7 @@ function ReuseLink({ med }: { med: Medicine }) {
   return (
     <Link href={`/lab?med=${med.id}`} className="mt-2 flex items-start gap-1.5 text-sm font-medium text-teal-800 underline-offset-2 hover:underline">
       <FlaskConical size={14} className="mt-0.5 shrink-0" />
-      <span>{n === null ? (plan.autoResearch ? "Finding other uses…" : "Research reuse evidence") : `${n > 1 ? "Other uses" : "Other use"}: ${titles[0]}${n > 1 ? ` (+${n - 1} more)` : ""}`}</span>
+      <span>{n === null ? (plan.autoResearch ? "Finding other uses…" : "Research reuse evidence") : n === 0 ? "View reuse and return guidance" : `${n > 1 ? "Other uses" : "Other use"}: ${titles[0]}${n > 1 ? ` (+${n - 1} more)` : ""}`}</span>
     </Link>
   );
 }
