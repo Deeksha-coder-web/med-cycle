@@ -48,9 +48,20 @@ const FORM_STEPS: Record<MedForm, string[]> = {
 };
 
 const NEVER_COMMON = [
-  "Don't flush medicines down the toilet or pour them down the sink.",
-  "Don't throw loose medicines in the household bin. They end up in landfills and open burning.",
+  "Use a drug take-back point where one is available. Do not flush or place medicines in household waste unless official guidance for that exact medicine says to.",
   "Don't give prescription medicines to friends or roommates.",
+];
+
+const CDSCO_FLUSH_INGREDIENTS = [
+  "fentanyl", "fentanyl citrate", "morphine sulfate", "buprenorphine", "buprenorphine hydrochloride",
+  "methylphenidate", "meperidine hydrochloride", "diazepam", "hydromorphone hydrochloride",
+  "methadone hydrochloride", "hydrocodone bitartrate", "tapentadol", "oxymorphone hydrochloride",
+  "oxycodone", "oxycodone hydrochloride", "sodium oxybate", "tramadol",
+];
+
+export const DISPOSAL_SOURCES = [
+  { label: "CDSCO guidance on disposal of expired/unused drugs (2025)", url: "https://cdsco.gov.in/opencms/resources/UploadCDSCOWeb/2018/UploadPublic_NoticesFiles/Guidance%20document%20on%20disposal.pdf" },
+  { label: "WHO: Safe management of pharmaceutical waste", url: "https://www.who.int/publications/i/item/9789240106710" },
 ];
 
 const CATEGORY_NOTES: Partial<Record<MedCategory, string>> = {
@@ -61,10 +72,22 @@ const CATEGORY_NOTES: Partial<Record<MedCategory, string>> = {
 };
 
 export function guidanceFor(
-  med: Pick<Medicine, "form" | "category" | "expiry" | "status">,
+  med: Pick<Medicine, "form" | "category" | "expiry" | "status"> & Partial<Pick<Medicine, "name" | "ingredients">>,
   stillPrescribed: boolean,
 ): Guidance {
   const exp = expiryState(med.expiry);
+  const ingredientNames = (med.ingredients ?? []).map((ingredient) => ingredient.name.toLowerCase().replace(/\b(ip|bp|usp)\b/g, "").replace(/\s+/g, " ").trim());
+  const productName = med.name?.toLowerCase().replace(/\b(ip|bp|usp)\b/g, "").replace(/\s+/g, " ").trim() ?? "";
+  if (exp === "expired" || !stillPrescribed) {
+    const listedIngredient = [...ingredientNames, productName].find((name) => CDSCO_FLUSH_INGREDIENTS.includes(name));
+    if (listedIngredient) return {
+      verdict: "dispose",
+      headline: "CDSCO public flush list match — verify the ingredient",
+      reason: `CDSCO Annexure D currently lists ${listedIngredient} for public flushing to prevent accidental exposure. Verify the active ingredient on the original pack and follow the linked current guidance.`,
+      steps: ["Confirm the active ingredient on the original pack against the current CDSCO Annexure D list."],
+      never: ["Do not use the medicine. Do not rely on a brand-name-only or uncertain match."],
+    };
+  }
   const note = CATEGORY_NOTES[med.category];
   const never = [...NEVER_COMMON];
   if (med.form === "inhaler") never.push("Don't puncture inhaler canisters or burn them.");
@@ -74,7 +97,7 @@ export function guidanceFor(
     return {
       verdict: "dispose",
       headline: "Expired: dispose of it safely",
-      reason: "Expired medicines can be less effective or unsafe." + (note ? " " + note : ""),
+      reason: "Expired or unused medicines should be taken to an authorized drug take-back point where one is available. Ask a pharmacist or State/UT Drugs Control office if local instructions are unclear." + (note ? " " + note : ""),
       steps: FORM_STEPS[med.form],
       never,
     };
@@ -117,11 +140,9 @@ export function guidanceFor(
 }
 
 export const LAST_RESORT = [
-  "Only if there's no collection point you can reach:",
-  "Not for antibiotics or controlled medicines: keep those sealed until you can return them.",
-  "Mix other tablets with used tea leaves, soil or coffee grounds (don't crush them) so nobody can take them.",
-  "Seal the mix in a plastic bag or container and put it in dry waste.",
-  "Take the empty strip or bottle out and cross out your personal details.",
+  "If no take-back point is accessible, ask a pharmacist or your State/UT Drugs Control office for local instructions. Keep medicines sealed and away from children and animals while waiting.",
+  "CDSCO Annexure D names a limited set of active ingredients for flushing by the public. Verify the active ingredient and current official list before following that exception.",
+  "Do not use expired or unwanted medicine on people, animals, plants, household surfaces or utensils.",
 ];
 
 export interface CollectionPoint {

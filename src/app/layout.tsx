@@ -1,15 +1,15 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Mono, IBM_Plex_Sans, Source_Serif_4 } from "next/font/google";
+import { IBM_Plex_Mono, Plus_Jakarta_Sans, Source_Serif_4 } from "next/font/google";
 import "leaflet/dist/leaflet.css";
 import "./globals.css";
 import { Appearance, APPEARANCE_SCRIPT } from "@/components/Appearance";
-import { BottomNav, Sidebar, TopBar } from "@/components/Nav";
+import { BottomNav, TopBar } from "@/components/Nav";
 import { Pwa } from "@/components/Pwa";
 import { Reminders } from "@/components/Reminders";
 import { INSTALL_CAPTURE_SCRIPT } from "@/lib/pwa";
 import { Sync } from "@/components/Sync";
 
-const sans = IBM_Plex_Sans({ variable: "--font-plex-sans", weight: ["400", "500", "600"], subsets: ["latin"] });
+const sans = Plus_Jakarta_Sans({ variable: "--font-plex-sans", weight: ["400", "500", "600", "700"], subsets: ["latin"] });
 const serif = Source_Serif_4({ variable: "--font-source-serif", subsets: ["latin"] });
 const mono = IBM_Plex_Mono({ variable: "--font-plex-mono", weight: ["400", "500"], subsets: ["latin"] });
 
@@ -30,8 +30,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#f6f4ef",
-  // Use the whole screen on phones with a notch; the nav bars pad themselves with the safe-area insets.
+  themeColor: "#FAF8F5",
   viewportFit: "cover",
 };
 
@@ -53,14 +52,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         >
           Skip to content
         </a>
-        <div className="flex min-h-screen">
-          <Sidebar />
-          <div className="min-w-0 flex-1">
+        <div className="min-h-screen">
+          <div className="min-w-0">
             <TopBar />
             <main
               id="main"
               tabIndex={-1}
-              className="px-4 pb-28 pt-5 focus:outline-none sm:px-6 md:pb-12 md:pt-8 lg:px-10"
+              className="px-4 pb-28 pt-5 focus:outline-none sm:px-6 md:pb-32 md:pt-8 lg:px-10"
             >
               <div className="mx-auto max-w-5xl">{children}</div>
             </main>

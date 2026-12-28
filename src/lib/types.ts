@@ -25,6 +25,7 @@ export interface Medicine {
   id: string;
   name: string;
   strength?: string;
+  manufacturer?: string;
   form: MedForm;
   category: MedCategory;
   quantity?: number;
@@ -32,8 +33,12 @@ export interface Medicine {
   expiry?: string;
   batch?: string;
   barcode?: string;
-  /** Dose times as "HH:MM". Empty means "as needed". */
+  /** Explicit reminder times as "HH:MM". Empty means no clock reminders are configured. */
   times: string[];
+  /** Written/verified frequency such as "1-0-1"; kept separate from clock reminders. */
+  frequency?: string;
+  /** Records the user's acknowledgement of prescription details; it is not professional verification. */
+  prescriptionVerificationStatus?: PrescriptionVerificationStatus;
   instructions?: string;
   startDate?: string;
   endDate?: string;
@@ -41,7 +46,8 @@ export interface Medicine {
   source: "manual" | "barcode" | "photo" | "prescription";
   addedAt: number;
   ingredients?: Ingredient[];
-  ingredientsSource?: "database" | "ai" | "manual";
+  excipients?: { status: "known" | "unknown"; names: string[]; source?: string };
+  ingredientsSource?: "database" | "local-catalogue" | "manual";
   /** Tablets/capsules taken per dose (default 1). */
   unitsPerDose?: number;
   /** The saved prescription (record id) this medicine came from. */
@@ -49,6 +55,10 @@ export interface Medicine {
   events?: LifecycleEvent[];
   /** AI research into other household uses, run when marked "not needed" (see lib/reuse.ts). */
   research?: import("./reuse").Research;
+  /** Key for the unmodified pack photo saved in local IndexedDB. */
+  packImageKey?: string;
+  packagingMaterial?: PackData["packagingMaterial"];
+  packScan?: PackData;
 }
 
 export interface Profile {
@@ -143,10 +153,63 @@ export interface HealthRecord {
   mime?: string;
   /** Structured data extracted from a prescription photo. */
   extracted?: PrescriptionData;
+  /** Original extraction is immutable; reviewer corrections are stored separately. */
+  prescriptionReview?: PrescriptionReview;
+  prescriptionPipeline?: PrescriptionPipelineEvidence;
   createdAt: number;
 }
 
+export interface PrescriptionPipelineEvidence {
+  ocrTranscription: string;
+  aiTranscription?: string;
+  aiProvider?: "gemini" | "openai";
+  aiModel?: string;
+  extractionSource: "local-ocr" | "gemini" | "openai" | "user-corrected";
+  externalAiUsed: boolean;
+  externalAiAttempted?: boolean;
+  conflictingFields: string[];
+  databaseMatches: {
+    medicineName: string;
+    status: "reliable" | "ambiguous" | "not-found" | "unavailable";
+    candidate?: string;
+    candidates?: string[];
+    reason: string;
+  }[];
+  qualityCheck?: { available: boolean; warnings: string[] };
+}
+
+export type PrescriptionVerificationStatus =
+  | "awaiting-professional-review"
+  | "professionally-verified"
+  | "user-confirmed"
+  | "rejected";
+
+export interface PrescriptionReview {
+  status: PrescriptionVerificationStatus;
+  reviewedData?: PrescriptionData;
+  reviewer?: { name: string; registration: string; verifiedAt: number };
+  scheduleCreatedAt?: number;
+  localOcrText?: string;
+  ocrConflict?: string;
+  audit: { at: number; actor: "patient" | "reviewer" | "system"; action: string }[];
+}
+
+export type PrescriptionFieldStatus =
+  | "extracted"
+  | "user-entered"
+  | "database-match"
+  | "extracted-awaiting-verification"
+  | "uncertain"
+  | "unreadable"
+  | "matched-awaiting-verification"
+  | "professionally-verified"
+  | "rejected"
+  | "not-present";
+
+export type ModelConfidence = "high" | "medium" | "low" | "not-assessed";
+
 export interface PrescriptionItem {
+  /** Best-effort normalized label. It is never treated as a verified medicine identity. */
   name: string;
   /** The whole line exactly as handwritten, e.g. "T. Augmentin 625 1-0-1 x5d p/c". */
   raw?: string;
@@ -157,6 +220,20 @@ export interface PrescriptionItem {
   timesPerDay?: number;
   durationDays?: number;
   instructions?: string;
+  nameAsWritten?: string;
+  normalizedName?: string;
+  strengthAsWritten?: string;
+  dosageAsWritten?: string;
+  frequencyAsWritten?: string;
+  durationAsWritten?: string;
+  foodInstructionsAsWritten?: string;
+  otherInstructionsAsWritten?: string;
+  unreadableFields?: string[];
+  uncertaintyReason?: string;
+  /** LLM self-assessment labels only; they are not calibrated probabilities. */
+  fieldConfidence?: Partial<Record<"medicineName" | "strength" | "dosage" | "frequency" | "duration" | "foodInstructions" | "otherInstructions", ModelConfidence>>;
+  fieldStatus?: Partial<Record<"medicineName" | "strength" | "form" | "dosage" | "frequency" | "duration" | "foodInstructions" | "otherInstructions", PrescriptionFieldStatus>>;
+  databaseMatch?: { status: "reliable" | "ambiguous" | "not-found" | "unavailable"; candidate?: string; candidates?: string[]; reason: string };
 }
 
 export interface PrescriptionData {
@@ -168,17 +245,52 @@ export interface PrescriptionData {
   medicines: PrescriptionItem[];
   advice?: string;
   unreadable?: string;
+  originalTranscription?: string;
 }
 
 export interface PackData {
+  model?: string;
   name?: string;
   strength?: string;
   form?: string;
   manufacturer?: string;
+  genericName?: string;
+  brandName?: string;
+  compositionAsPrinted?: string;
+  manufacturingDate?: string;
+  expiryAsRead?: string;
   batch?: string;
   expiry?: string;
   category?: string;
   ingredients?: Ingredient[];
+  excipients?: { status: "known" | "unknown"; names: string[]; source?: string };
+  /** OCR text from the device; never merged into the model transcription. */
+  ocrText?: string;
+  /** Gemini's literal visual reading, kept apart from catalogue fields. */
+  transcription?: string;
+  expiryStatus?: "confirmed-read" | "needs-confirmation" | "unreadable" | "invalid";
+  expiryConfidence?: "high" | "medium" | "low" | "not-assessed";
+  databaseMatch?: {
+    status: "verified-database-match" | "possible-match" | "multiple-ambiguous-matches" | "medicine-not-found" | "insufficient-image-information";
+    source: string;
+    retrievedAt: string;
+    reason: string;
+    candidates?: { name: string; form: string; manufacturer: string; composition: { name: string; strength: string }[] }[];
+  };
+  chemicalReferences?: {
+    ingredient: string;
+    source: string;
+    retrievedAt: string;
+    cid?: number;
+    synonyms?: string[];
+    molecularFormula?: string;
+    molecularWeight?: string;
+    iupacName?: string;
+    inchiKey?: string;
+    url?: string;
+  }[];
+  sourceReferences?: { label: string; url: string; retrievedAt: string; role: string }[];
+  packagingMaterial?: "aluminium-blister" | "plastic-blister" | "glass-bottle" | "plastic-container" | "cardboard-box" | "paper-leaflet" | "other" | "unknown";
 }
 
 export interface DisposalLog {

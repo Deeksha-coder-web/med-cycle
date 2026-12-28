@@ -6,12 +6,14 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "test:rx": "node --conditions=react-server --import ./tests/nodeUserInfoShim.mjs --import tsx --test tests/prescriptionPipeline.test.ts tests/prescriptionOcrFirst.test.ts tests/medicineScan.test.ts",
     "lint": "eslint",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
   "dependencies": {
     "@google/genai": "^2.24.0",
+    "@techstark/opencv-js": "^5.0.0-release.1",
     "html5-qrcode": "^2.3.8",
     "idb-keyval": "^6.3.0",
     "leaflet": "^1.9.4",
@@ -21,7 +23,8 @@
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "react-leaflet": "^5.0.0",
-    "server-only": "^0.0.1"
+    "server-only": "^0.0.1",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
@@ -34,6 +37,7 @@
     "eslint-config-next": "16.3.7",
     "prettier": "3.10.2",
     "tailwindcss": "^4",
+    "tsx": "^4.23.16",
     "typescript": "^5"
   }
 }

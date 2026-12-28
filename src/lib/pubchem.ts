@@ -12,47 +12,31 @@ export interface PubchemUses {
   uses: string[];
 }
 
-const g = globalThis as unknown as { __pubchemV3?: Map<string, PubchemUses | null> };
-const cache = (g.__pubchemV3 ??= new Map());
+export interface PubchemChemicalReference {
+  ingredient: string;
+  source: "PubChem PUG REST";
+  retrievedAt: string;
+  cid: number;
+  synonyms: string[];
+  molecularFormula?: string;
+  molecularWeight?: string;
+  iupacName?: string;
+  inchiKey?: string;
+  url: string;
+}
 
-/** Indian pharmacopoeia spellings and label words → the names PubChem knows. */
-const SPELLINGS: [RegExp, string][] = [
-  [/sulphate/g, "sulfate"],
-  [/sulphide/g, "sulfide"],
-  [/sulpha/g, "sulfa"],
-  [/aluminium/g, "aluminum"],
-  [/amoxycillin/g, "amoxicillin"],
-  [/cephalexin/g, "cefalexin"],
-  [/frusemide/g, "furosemide"],
-  [/salbutamol/g, "albuterol"],
-  [/adrenaline/g, "epinephrine"],
-  [/lignocaine/g, "lidocaine"],
-  [/glyceryl trinitrate/g, "nitroglycerin"],
-  [/rifampicin/g, "rifampin"],
-  [/oestradiol/g, "estradiol"],
-  [/\bvitamin c\b/g, "ascorbic acid"],
-  [/\bvitamin d3\b/g, "cholecalciferol"],
-  [/\bvitamin b12\b/g, "cyanocobalamin"],
-  [/\bvitamin b1\b/g, "thiamine"],
-  [/\bvitamin e\b/g, "tocopherol"],
-  [/\bsoda bicarb\b/g, "sodium bicarbonate"],
-  [/\bglycerine\b/g, "glycerin"],
-];
+const g = globalThis as unknown as { __pubchemV2?: Map<string, PubchemUses | null> };
+const cache = (g.__pubchemV2 ??= new Map());
+const chemicalCache = (g as typeof g & { __pubchemChemicals?: Map<string, { at: number; value: PubchemChemicalReference | null }> }).__pubchemChemicals ??= new Map();
+const CACHE_TTL = 24 * 60 * 60 * 1000;
 
-/** "Ferrous Sulphate IP (dried) 200mg" → "ferrous sulfate" */
-export const pubchemName = (name: string) => {
-  let n = name
+const clean = (name: string) =>
+  name
     .toLowerCase()
-    .replace(/\b(i\.?p\.?|b\.?p\.?|u\.?s\.?p\.?)(?=\s|$)/g, "")
+    .replace(/\b(i\.?p\.?|b\.?p\.?|u\.?s\.?p\.?)\b/g, "")
     .replace(/\(.*?\)/g, "")
-    .replace(/\d+(\.\d+)?\s*(mg|mcg|g|ml|iu|%|w\/v|w\/w)\b/g, "")
-    .replace(/[^a-z0-9,\- ]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  for (const [re, to] of SPELLINGS) n = n.replace(re, to);
-  return n;
-};
-const clean = pubchemName;
 
 export async function pubchemUses(ingredient: string): Promise<PubchemUses | null> {
   const name = clean(ingredient);
@@ -95,5 +79,45 @@ export async function pubchemUses(ingredient: string): Promise<PubchemUses | nul
     return out;
   } catch {
     return null; // not cached: a network hiccup shouldn't stick
+  }
+}
+
+/** Chemical reference only; this does not assert that a medicine formulation is safe for another use. */
+export async function pubchemChemicalReference(ingredient: string): Promise<PubchemChemicalReference | null> {
+  const name = clean(ingredient);
+  if (!name || name.length < 3) return null;
+  const cached = chemicalCache.get(name);
+  if (cached && Date.now() - cached.at < CACHE_TTL) return cached.value;
+  try {
+    const cidResponse = await fetch(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(name)}/cids/JSON`, { signal: AbortSignal.timeout(8_000) });
+    if (!cidResponse.ok) return null;
+    const cid = Number((await cidResponse.json() as { IdentifierList?: { CID?: number[] } }).IdentifierList?.CID?.[0]);
+    if (!Number.isInteger(cid) || cid <= 0) return null;
+    const [propertyResponse, synonymResponse] = await Promise.all([
+      fetch(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/${cid}/property/MolecularFormula,MolecularWeight,IUPACName,InChIKey/JSON`, { signal: AbortSignal.timeout(10_000) }),
+      fetch(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/${cid}/synonyms/JSON`, { signal: AbortSignal.timeout(10_000) }),
+    ]);
+    const properties = propertyResponse.ok
+      ? (await propertyResponse.json() as { PropertyTable?: { Properties?: Record<string, string>[] } }).PropertyTable?.Properties?.[0]
+      : undefined;
+    const synonyms = synonymResponse.ok
+      ? (await synonymResponse.json() as { InformationList?: { Information?: { Synonym?: string[] }[] } }).InformationList?.Information?.[0]?.Synonym?.slice(0, 20) ?? []
+      : [];
+    const value: PubchemChemicalReference = {
+      ingredient,
+      source: "PubChem PUG REST",
+      retrievedAt: new Date().toISOString(),
+      cid,
+      synonyms,
+      molecularFormula: properties?.MolecularFormula,
+      molecularWeight: properties?.MolecularWeight,
+      iupacName: properties?.IUPACName,
+      inchiKey: properties?.InChIKey,
+      url: `https://pubchem.ncbi.nlm.nih.gov/compound/${cid}`,
+    };
+    chemicalCache.set(name, { at: Date.now(), value });
+    return value;
+  } catch {
+    return null; // transient service failures are not cached as misses
   }
 }

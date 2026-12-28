@@ -1,8 +1,7 @@
 import type { Medicine } from "./types";
-import { defaultTimes, isoDate } from "./utils";
+import { isoDate } from "./utils";
 
 /** Clock times used for each part of the day in Indian dosing notation (morning-afternoon-night). */
-export const SLOT_TIMES = { morning: "08:00", afternoon: "14:00", evening: "18:00", night: "21:00", bedtime: "22:00" };
 
 const FRACTION: Record<string, number> = { "½": 0.5, "1/2": 0.5, "¼": 0.25, "1/4": 0.25 };
 
@@ -13,21 +12,15 @@ function amount(part: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-/**
- * Turns a prescription's frequency into dose times and units per dose.
- *   "1-0-1"   → 08:00, 21:00 (1 each)
- *   "1-1-1"   → 08:00, 14:00, 21:00
- *   "0-0-1"   → 21:00
- *   "1-1-1-1" → 08:00, 14:00, 18:00, 22:00
- *   OD / BD / TDS / QID / HS / SOS, then timesPerDay as a fallback.
- * Returns an empty list for "as needed" (SOS / PRN).
- */
+/** Keeps written frequency separate from exact clock times. Only explicit HH:MM values become reminders. */
 export function scheduleFromPrescription(
   frequency?: string,
-  timesPerDay?: number,
   instructions?: string,
 ): { times: string[]; units?: number } {
   const text = `${frequency ?? ""} ${instructions ?? ""}`.toLowerCase();
+  const explicitTimes = [...(frequency ?? "").matchAll(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g)].map(
+    (m) => `${m[1].padStart(2, "0")}:${m[2]}`,
+  );
 
   const pattern =
     /(½|¼|1\/2|1\/4|\d)\s*[-–—]\s*(½|¼|1\/2|1\/4|\d)\s*[-–—]\s*(½|¼|1\/2|1\/4|\d)(?:\s*[-–—]\s*(½|¼|1\/2|1\/4|\d))?/.exec(
@@ -38,24 +31,13 @@ export function scheduleFromPrescription(
       .slice(1)
       .filter((p) => p !== undefined)
       .map(amount);
-    const slots =
-      parts.length === 4
-        ? [SLOT_TIMES.morning, "13:00", SLOT_TIMES.evening, SLOT_TIMES.bedtime]
-        : [SLOT_TIMES.morning, SLOT_TIMES.afternoon, SLOT_TIMES.night];
-    const times = slots.filter((_, i) => parts[i] > 0);
     const nonZero = parts.filter((p) => p > 0);
     const units = nonZero.length && nonZero.every((p) => p === nonZero[0]) ? nonZero[0] : undefined;
-    return { times, units };
+    return { times: explicitTimes, units };
   }
 
-  if (/\b(sos|prn|as needed|when needed|if needed)\b/.test(text)) return { times: [] };
-  if (/\b(qid|qds|4 times)\b/.test(text)) return { times: ["08:00", "12:00", "16:00", "21:00"] };
-  if (/\b(tds|tid|thrice|3 times)\b/.test(text))
-    return { times: [SLOT_TIMES.morning, SLOT_TIMES.afternoon, SLOT_TIMES.night] };
-  if (/\b(bd|bid|twice|2 times)\b/.test(text)) return { times: [SLOT_TIMES.morning, SLOT_TIMES.night] };
-  if (/\b(hs|bedtime|at night)\b/.test(text) && (timesPerDay ?? 1) <= 1) return { times: [SLOT_TIMES.bedtime] };
-  if (/\b(od|once)\b/.test(text)) return { times: [SLOT_TIMES.morning] };
-  return { times: defaultTimes(timesPerDay) };
+  if (/\b(sos|prn|as needed|when needed|if needed)\b/.test(text)) return { times: [], units: undefined };
+  return { times: explicitTimes };
 }
 
 /** "1 tablet", "2 tabs", "½ tab", "5 ml" → units per dose (tablets/capsules only). */

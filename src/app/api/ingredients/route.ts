@@ -1,38 +1,29 @@
-import { Type, type Schema } from "@google/genai";
-import { errorMessage, generate, getGemini, missingKeyResponse } from "@/lib/gemini";
+import { matchPackMedicine } from "@/lib/medicineMatching";
 
-const SCHEMA: Schema = {
-  type: Type.OBJECT,
-  properties: {
-    known: { type: Type.BOOLEAN, description: "False if you don't recognise this medicine" },
-    ingredients: {
-      type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          name: { type: Type.STRING, description: "Generic name in lowercase, e.g. paracetamol" },
-          mg: { type: Type.NUMBER, description: "mg per tablet/capsule, if known" },
-        },
-        required: ["name"],
-      },
-    },
-  },
-  required: ["known", "ingredients"],
-};
-
-/** Looks up the active ingredients of a brand not in the built-in list. */
+/** Ingredient lookups must come from an exact local catalogue match, never a language-model guess. */
 export async function POST(req: Request) {
-  const ai = getGemini();
-  if (!ai) return missingKeyResponse();
-  const { name, strength } = (await req.json()) as { name?: string; strength?: string };
-  if (!name?.trim()) return Response.json({ error: "Enter a medicine name." }, { status: 400 });
+  let body: { name?: unknown; strength?: unknown; form?: unknown; manufacturer?: unknown };
   try {
-    const res = await generate(ai, {
-      contents: `List the active ingredients (generic names, lowercase) and mg per unit of this medicine sold in India: "${name.slice(0, 80)}"${strength ? ` (${strength.slice(0, 30)})` : ""}. If it is a combination, list every ingredient. If you are not confident what it is, set known to false and return an empty list. Do not guess.`,
-      config: { responseMimeType: "application/json", responseSchema: SCHEMA, temperature: 0 },
-    });
-    return Response.json(JSON.parse(res.text ?? "{}"));
-  } catch (err) {
-    return Response.json({ error: errorMessage(err) }, { status: 502 });
+    body = await req.json();
+  } catch {
+    return Response.json({ error: "Send valid medicine details." }, { status: 400 });
   }
+  const name = typeof body.name === "string" ? body.name.trim().slice(0, 120) : "";
+  if (!name) return Response.json({ error: "Enter a medicine name." }, { status: 400 });
+  const match = matchPackMedicine({
+    name,
+    strength: typeof body.strength === "string" ? body.strength.slice(0, 50) : undefined,
+    form: typeof body.form === "string" ? body.form.slice(0, 50) : undefined,
+    manufacturer: typeof body.manufacturer === "string" ? body.manufacturer.slice(0, 100) : undefined,
+  });
+  const candidate = match.status === "verified-database-match" ? match.candidates?.[0] : undefined;
+  const ingredients = candidate?.composition.map((item) => ({
+    name: item.name,
+    mg: Number(item.strength.match(/\d+(?:\.\d+)?/)?.[0]) || undefined,
+  })) ?? [];
+  return Response.json({
+    known: Boolean(candidate && ingredients.length),
+    ingredients,
+    match,
+  });
 }

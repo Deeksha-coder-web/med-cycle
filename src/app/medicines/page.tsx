@@ -5,20 +5,7 @@ import { planFor } from "@/lib/reuse";
 import { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import {
-  AlertOctagon,
-  Bell,
-  BellOff,
-  FlaskConical,
-  Pencil,
-  Pill,
-  Plus,
-  Recycle,
-  Route,
-  Stethoscope,
-  Trash2,
-  Undo2,
-} from "lucide-react";
+import { AlertOctagon, Bell, BellOff, FlaskConical, Pencil, Pill, Plus, Recycle, Route, Search, Stethoscope, Trash2, Undo2 } from "lucide-react";
 import { CdscoCheck } from "@/components/CdscoCheck";
 import { DoseList } from "@/components/DoseList";
 import { Interactions, toInput } from "@/components/Interactions";
@@ -53,11 +40,11 @@ function Medicines() {
   const [settings, setSettings] = useStore("settings");
   const [doses, setDoses] = useStore("doses");
   const [tab, setTab] = useState<MedStatus>("active");
-  const active = useMemo(() => medicines.filter((m) => m.status === "active"), [medicines]);
   const [editing, setEditing] = useState<Medicine | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const adding = params.get("add") === "1";
+  const search = params.get("search")?.trim() ?? "";
   // A fresh draft each time the add form opens (the URL drives it so Home can link here).
   const draft = useMemo(() => (adding ? emptyMedicine() : null), [adding]);
   const formMed = editing ?? draft;
@@ -78,10 +65,6 @@ function Medicines() {
   function setStatus(id: string, status: MedStatus) {
     // Marking "not needed" starts research into other household uses (shown in Treatment lab).
     const med = medicines.find((m) => m.id === id);
-    if (status === "not-needed" && med && planFor(med).uses.length + (med.research?.uses.length ?? 0) > 0)
-      setNotice(`${med.name} moved to Not needed. Tap "Reuse it" to see what else it can do.`);
-    else if (status === "not-needed" && med && planFor(med).autoResearch && !med.research)
-      setNotice(`${med.name} moved to Not needed. Checking what else it can be used for…`);
     if (status === "not-needed" && med && !med.research && planFor(med).autoResearch) {
       researchMedicine(med).then((research) =>
         setMedicines((prev) => prev.map((m) => (m.id === id ? withResearch(m, research) : m))),
@@ -140,7 +123,10 @@ function Medicines() {
 
   const list = medicines
     .filter((m) => m.status === tab)
+    .filter((m) => !search || [m.name, m.strength, m.form, ...(m.ingredients ?? []).map((item) => item.name)]
+      .some((value) => value?.toLocaleLowerCase().includes(search.toLocaleLowerCase())))
     .sort((a, b) => (a.expiry ?? "9999").localeCompare(b.expiry ?? "9999"));
+  const active = useMemo(() => medicines.filter((m) => m.status === "active"), [medicines]);
 
   return (
     <div>
@@ -154,10 +140,7 @@ function Medicines() {
               {hydrated && settings.remindersOn ? <Bell size={16} /> : <BellOff size={16} />}
               {hydrated && settings.remindersOn ? "Reminders on" : "Turn on reminders"}
             </Button>
-            <Link
-              href="/pharmacist"
-              className="inline-flex min-h-11 items-center gap-2 rounded-sm border border-slate-900 px-4 py-2.5 text-sm font-medium"
-            >
+            <Link href="/pharmacist" className="inline-flex min-h-11 items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold">
               <Stethoscope size={16} /> Show to pharmacist
             </Link>
             <Button onClick={() => router.push("/medicines?add=1")}>
@@ -192,6 +175,13 @@ function Medicines() {
         </div>
       )}
 
+      <form action="/medicines" className="soft-input mb-4 flex items-center gap-3 px-4 py-2">
+        <Search size={18} className="shrink-0 text-slate-500" aria-hidden />
+        <input name="search" defaultValue={search} aria-label="Search medicines" placeholder="Search your medicine kit..." className="min-w-0 flex-1 bg-transparent py-1 text-sm outline-none" />
+        {search && <Link href="/medicines" className="text-xs font-semibold text-slate-500">Clear</Link>}
+        <button className="rounded-full bg-slate-100 px-4 py-2 text-xs font-bold">Search</button>
+      </form>
+
       <Card className="mb-5">
         <h2 className="text-lg font-semibold">Before you buy</h2>
         <p className="mb-3 text-sm text-slate-600">
@@ -220,8 +210,8 @@ function Medicines() {
       </div>
 
       {hydrated && list.length === 0 ? (
-        <Empty icon={<Pill size={36} />} title={tab === "active" ? "No medicines yet" : "Nothing here"}>
-          {tab === "active" ? (
+        <Empty icon={<Pill size={36} />} title={search ? "No matching medicines" : tab === "active" ? "No medicines yet" : "Nothing here"}>
+          {search ? "Try another medicine name, strength or ingredient." : tab === "active" ? (
             <>
               Add one by hand, scan its barcode, or{" "}
               <Link href="/prescriptions" className="font-medium text-teal-700 underline">
@@ -265,7 +255,6 @@ function ExpiryBadge({ expiry }: { expiry?: string }) {
   return <Badge tone="green">Exp {formatDate(expiry)}</Badge>;
 }
 
-/** Uses Treatment lab can show for this medicine; null while research is still running. */
 function reuseCount(med: Medicine): number | null {
   const plan = planFor(med);
   const expired = expiryState(med.expiry) === "expired";
@@ -275,7 +264,6 @@ function reuseCount(med: Medicine): number | null {
   return verified + researched;
 }
 
-/** "Other uses" link into Treatment lab: the reuse ideas, one tap from every medicine. */
 function ReuseLink({ med }: { med: Medicine }) {
   const n = reuseCount(med);
   if (n === 0) return null;
@@ -286,16 +274,9 @@ function ReuseLink({ med }: { med: Medicine }) {
     ...(med.research?.status === "done" ? med.research.uses : []),
   ].map((u) => u.title);
   return (
-    <Link
-      href={`/lab?med=${med.id}`}
-      className="mt-2 flex items-start gap-1.5 text-sm font-medium text-teal-800 underline-offset-2 hover:underline"
-    >
+    <Link href={`/lab?med=${med.id}`} className="mt-2 flex items-start gap-1.5 text-sm font-medium text-teal-800 underline-offset-2 hover:underline">
       <FlaskConical size={14} className="mt-0.5 shrink-0" />
-      <span>
-        {n === null
-          ? "Finding other uses…"
-          : `${n > 1 ? "Other uses" : "Other use"}: ${titles[0]}${n > 1 ? ` (+${n - 1} more)` : ""}`}
-      </span>
+      <span>{n === null ? "Finding other uses…" : `${n > 1 ? "Other uses" : "Other use"}: ${titles[0]}${n > 1 ? ` (+${n - 1} more)` : ""}`}</span>
     </Link>
   );
 }
@@ -331,7 +312,7 @@ function MedicineCard({
       </div>
       <div className="my-3 border-t-2 border-slate-900" />
       <p className="font-mono text-sm uppercase tracking-wide text-slate-900">
-        {med.times.length ? med.times.map(formatTime).join(", ") : "As needed"}
+        {med.times.length ? med.times.map(formatTime).join(", ") : med.frequency ? `${med.frequency} · no clock reminders` : "No clock reminders / as needed"}
         {med.endDate && ` · until ${formatDate(med.endDate)}`}
       </p>
       {med.instructions && <p className="text-sm text-slate-500">{med.instructions}</p>}
@@ -387,21 +368,13 @@ function MedicineCard({
         {med.status === "not-needed" && (
           <>
             {reuseCount(med) !== 0 && (
-              <Link
-                href={`/lab?med=${med.id}`}
-                className="inline-flex items-center gap-2 rounded-sm bg-teal-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-800"
-              >
+              <Link href={`/lab?med=${med.id}`} className="inline-flex items-center gap-2 rounded-full bg-teal-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-teal-800">
                 <FlaskConical size={14} /> Reuse it
               </Link>
             )}
             <Link
               href={`/disposal?med=${med.id}`}
-              className={cn(
-                "inline-flex items-center gap-2 rounded-sm px-3 py-1.5 text-sm font-medium",
-                reuseCount(med) !== 0
-                  ? "border border-slate-900 hover:bg-slate-100"
-                  : "bg-teal-700 text-white hover:bg-teal-800",
-              )}
+              className="inline-flex items-center gap-2 rounded-sm bg-teal-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-800"
             >
               <Recycle size={14} /> How to dispose
             </Link>

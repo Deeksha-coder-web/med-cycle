@@ -18,7 +18,7 @@ import { useStore } from "@/lib/store";
 import type { Ingredient, Medicine } from "@/lib/types";
 import { cn, expiryState, formatDate, isoDate } from "@/lib/utils";
 
-export async function aiIngredients(name: string, strength?: string): Promise<Ingredient[]> {
+export async function catalogueIngredients(name: string, strength?: string): Promise<Ingredient[]> {
   const res = await fetch("/api/ingredients", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -27,7 +27,7 @@ export async function aiIngredients(name: string, strength?: string): Promise<In
   const json = await res.json();
   if (!res.ok) throw new Error(json.error ?? "Lookup failed.");
   if (!json.known || !json.ingredients?.length)
-    throw new Error("AI doesn't recognise this medicine. Check the pack and add the ingredients yourself.");
+    throw new Error("No exact catalogue match with compatible strength was found. Check the pack and add ingredients only from its printed composition.");
   return json.ingredients;
 }
 
@@ -72,7 +72,7 @@ export function WarningList({ warnings }: { warnings: SafetyWarning[] }) {
   );
 }
 
-/** Ingredient chips with lookup (built-in list → AI → manual). */
+/** Ingredient chips with lookup (local references → exact local catalogue → manual). */
 export function IngredientEditor({
   name,
   strength,
@@ -96,7 +96,7 @@ export function IngredientEditor({
     if (local) return onChange(local, "database");
     setBusy(true);
     try {
-      onChange(await aiIngredients(name, strength), "ai");
+      onChange(await catalogueIngredients(name, strength), "local-catalogue");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -138,7 +138,7 @@ export function IngredientEditor({
             </button>
           </span>
         ))}
-        {source === "ai" && <Badge tone="amber">From AI: check the pack</Badge>}
+        {source === "local-catalogue" && <Badge tone="amber">Local catalogue match: confirm pack</Badge>}
         {source === "database" && <Badge tone="teal">From MedCycle list</Badge>}
         {!ingredients?.length && <span className="text-sm text-slate-500">Not known yet.</span>}
       </div>
@@ -218,7 +218,7 @@ export function IntakeToday({ compact }: { compact?: boolean }) {
 export function BeforeYouBuy() {
   const [medicines] = useStore("medicines");
   const [query, setQuery] = useState("");
-  const [result, setResult] = useState<{ ingredients: Ingredient[] | null; source?: "database" | "ai" } | null>(null);
+  const [result, setResult] = useState<{ ingredients: Ingredient[] | null; source?: "database" | "local-catalogue" } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -233,7 +233,7 @@ export function BeforeYouBuy() {
     if (local) return setResult({ ingredients: local, source: "database" });
     setBusy(true);
     try {
-      setResult({ ingredients: await aiIngredients(q), source: "ai" });
+      setResult({ ingredients: await catalogueIngredients(q), source: "local-catalogue" });
     } catch (err) {
       setResult({ ingredients: null });
       setError((err as Error).message);
@@ -282,7 +282,7 @@ export function BeforeYouBuy() {
           {result.ingredients && (
             <p className="text-sm text-slate-600">
               Contains <strong>{result.ingredients.map((i) => i.name).join(", ")}</strong>
-              {result.source === "ai" && " (from AI, so check the pack)"}.
+              {result.source === "local-catalogue" && " (from the local catalogue; confirm it against the pack)"}.
             </p>
           )}
           {usable.length > 0 ? (

@@ -1,18 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import {
-  ArrowRight,
-  Bot,
-  FileText,
-  FlaskConical,
-  Hospital,
-  Phone,
-  Pill,
-  Recycle,
-  ScrollText,
-  type LucideIcon,
-} from "lucide-react";
+import { ArrowRight, Bot, FileText, FlaskConical, Hospital, Phone, Pill, Recycle, ScrollText, Search, type LucideIcon } from "lucide-react";
+import { Art } from "@/components/art/Art";
 import { DoseList, useTodayDoses } from "@/components/DoseList";
 import { PharmacyLabel } from "@/components/PharmacyLabel";
 import { InstallCard } from "@/components/Pwa";
@@ -34,15 +24,14 @@ export default function Home() {
   const hydrated = useHydrated();
   const [profile] = useStore("profile");
   const hour = new Date().getHours();
-  // The page is pre-built, so the time of day is only known once it's open in the browser.
-  const greeting = !hydrated ? "Hello" : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const first = profile.name.split(" ")[0];
 
   return (
     <div className="space-y-8">
-      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-900 pb-4">
+      <header className="flex flex-wrap items-center justify-between gap-3 pb-1">
         <div>
-          <p className="label-caption" suppressHydrationWarning>
+          <p className="text-sm font-semibold text-slate-500" suppressHydrationWarning>
             {new Date().toLocaleDateString("en-IN", {
               weekday: "long",
               day: "numeric",
@@ -55,15 +44,44 @@ export default function Home() {
             {hydrated && first ? `, ${first}` : ""}
           </h1>
         </div>
-        <a
-          href="tel:112"
-          className="flex min-h-11 items-center gap-2 rounded-sm border-2 border-red-700 px-4 py-2 font-mono text-sm uppercase tracking-wide text-red-700 hover:bg-emergency"
-        >
-          <Phone size={15} aria-hidden /> Emergency 112
-        </a>
+        <div className="flex items-center gap-3">
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#F3E8FD] font-bold text-[#3C096C]" aria-label={first || "Your profile"}>{first?.slice(0,1).toUpperCase() || "M"}</span>
+          <a href="tel:112" aria-label="Emergency 112" className="flex h-11 w-11 items-center justify-center rounded-full bg-red-50 text-red-700" title="Emergency 112"><Phone size={18} aria-hidden /></a>
+        </div>
       </header>
 
+      <p className="-mt-4 text-sm text-slate-500">Small steps toward safer medicine use and less waste.</p>
+
       <InstallCard dismissible />
+
+      <form action="/medicines" className="soft-input flex items-center gap-3 px-4 py-3">
+        <Search size={19} className="shrink-0 text-slate-500" aria-hidden />
+        <input name="search" aria-label="Search medicines" placeholder="Search medicine name or strip..." className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400" />
+        <button className="rounded-full bg-slate-100 px-4 py-2 text-xs font-bold text-slate-700">Search</button>
+      </form>
+
+      <section className="soft-card soft-card--mint relative grid overflow-hidden p-6 sm:grid-cols-[1fr_auto] sm:items-center sm:p-9" aria-labelledby="scan-medicine">
+        <div className="relative z-10 max-w-xl">
+          <p className="mb-2 text-sm font-bold text-[#347650]">YOUR MEDICINE, UNDERSTOOD</p>
+          <h2 id="scan-medicine" className="text-3xl font-bold tracking-tight text-[#2D3142] sm:text-4xl">Scan or Check Medicine</h2>
+          <p className="mt-3 max-w-lg text-slate-600">Find the safest next step for your medicines and prescriptions.</p>
+          <Link href="/prescriptions" className="soft-pill mt-6 inline-flex min-h-12 items-center gap-2 bg-[#B7E4C7] px-6 font-bold text-[#1B4332] shadow-sm transition hover:-translate-y-0.5">
+            <ScrollText size={18} aria-hidden /> Scan Medicine <ArrowRight size={17} aria-hidden />
+          </Link>
+        </div>
+        <Art name="shield" size={150} className="mx-auto mt-4 h-32 w-32 drop-shadow sm:mt-0 sm:h-40 sm:w-40" title="Medicine safety character" />
+      </section>
+
+      <section className="grid gap-4 sm:grid-cols-2" aria-label="Explore MedCycle">
+        <Link href="/lab" className="soft-card soft-card--lavender group flex min-h-44 items-center justify-between gap-3 p-5 transition hover:-translate-y-0.5">
+          <div><h2 className="text-xl font-bold text-[#3C096C]">Safe Reuse &amp; Research</h2><p className="mt-2 max-w-xs text-sm text-slate-600">Explore evidence and research. Reuse is never assumed safe.</p><span className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-[#3C096C]">Explore research <ArrowRight size={16} /></span></div>
+          <Art name="sprout" size={76} className="shrink-0" title="Sprout research character" />
+        </Link>
+        <Link href="/disposal" className="soft-card soft-card--peach group flex min-h-44 items-center justify-between gap-3 p-5 transition hover:-translate-y-0.5">
+          <div><h2 className="text-xl font-bold text-[#2D3142]">Disposal Guide</h2><p className="mt-2 max-w-xs text-sm text-slate-600">Check the guidance and find verified collection points.</p><span className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-[#1B4332]">Find a drop-off <ArrowRight size={16} /></span></div>
+          <Art name="recycle" size={76} className="shrink-0" title="Medicine recycling character" />
+        </Link>
+      </section>
 
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         <section aria-labelledby="next-dose">
@@ -95,12 +113,12 @@ export default function Home() {
         <h2 id="services" className="label-caption mb-2">
           Services
         </h2>
-        <ul className="grid border-l border-t border-slate-900 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {ACTIONS.map(({ href, label, hint, icon: Icon }, i) => (
-            <li key={href} className="border-b border-r border-slate-900">
+            <li key={href}>
               <Link
                 href={href}
-                className="group flex h-full items-center gap-4 bg-white p-4 hover:bg-slate-900 hover:text-white"
+                className="soft-card group flex h-full items-center gap-4 bg-white p-4 transition hover:-translate-y-0.5 hover:shadow-md"
               >
                 <span className="font-mono text-xs text-slate-400 group-hover:text-slate-400">
                   {String(i + 1).padStart(2, "0")}
@@ -153,7 +171,7 @@ function NextDose() {
         date={today}
         name={slots.length ? "All doses taken" : "Nothing scheduled"}
         direction={slots.length ? `${slots.length} of ${slots.length} doses recorded` : "No timed doses today"}
-        note="Medicines marked “as needed” can be logged from the Medicines page."
+        note="No timed doses are set. Check prescription instructions; as-needed medicines can be logged from the Medicines page."
       />
     );
   }

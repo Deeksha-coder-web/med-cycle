@@ -1,17 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Loader2, Plus, ScanBarcode, Sparkles, X } from "lucide-react";
 import { BarcodeScanner } from "./BarcodeScanner";
 import { IngredientEditor, useSafety, WarningList } from "./Safety";
 import { PhotoInput } from "./PhotoInput";
-import { Button, Field, Input, Notice, Select, Textarea } from "./ui";
+import { Badge, Button, Field, Input, Notice, Select, Textarea } from "./ui";
 import { readPack } from "@/lib/api";
 import { lookupIngredients } from "@/lib/drugs";
 import { parseGs1 } from "@/lib/gs1";
+import { loadFile, saveFile } from "@/lib/files";
+import { compareOcrAndGemini, runLocalOcr, type LocalOcrResult } from "@/lib/prescriptionOcr";
 import { useStore } from "@/lib/store";
 import type { MedCategory, MedForm, Medicine, PackData } from "@/lib/types";
-import { normaliseExpiry, toForm, uid } from "@/lib/utils";
+import { toForm, uid } from "@/lib/utils";
 
 export const FORMS: MedForm[] = ["tablet", "capsule", "syrup", "drops", "cream", "inhaler", "injection", "other"];
 export const CATEGORIES: { value: MedCategory; label: string }[] = [
@@ -50,17 +52,30 @@ export function MedicineForm({
   const [barcodes, setBarcodes] = useStore("barcodes");
   const [mode, setMode] = useState<"none" | "scan">("none");
   const [busy, setBusy] = useState(false);
+  const [packScan, setPackScan] = useState<PackData | null>(initial.packScan ?? null);
+  const [packOcr, setPackOcr] = useState<LocalOcrResult | undefined>();
+  const [packPreview, setPackPreview] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ tone: "teal" | "amber" | "red"; text: string } | null>(null);
   const isNew = !initial.name;
 
   const update = (patch: Partial<Medicine>) => setM((prev) => ({ ...prev, ...patch }));
   const warnings = useSafety(m.ingredients, m.id);
+  const packOcrConflict = packOcr && packScan
+    ? compareOcrAndGemini(packOcr.text, [packScan.name, packScan.genericName, packScan.strength, packScan.manufacturer, packScan.expiryAsRead, packScan.compositionAsPrinted, packScan.transcription].filter(Boolean).join("\n"))
+    : undefined;
 
-  /** Built-in list first; otherwise whatever the pack photo showed. */
-  function ingredientsFor(name: string, strength?: string, fromPack?: PackData["ingredients"]): Partial<Medicine> {
+  useEffect(() => {
+    if (!initial.packImageKey) return;
+    void loadFile(initial.packImageKey).then((photo) => {
+      if (photo) setPackPreview(URL.createObjectURL(photo));
+    });
+  }, [initial.packImageKey]);
+  useEffect(() => () => { if (packPreview) URL.revokeObjectURL(packPreview); }, [packPreview]);
+
+  /** Curated on-device reference list. Photo/model ingredients never become saved facts. */
+  function ingredientsFor(name: string, strength?: string): Partial<Medicine> {
     const local = lookupIngredients(name, strength);
     if (local) return { ingredients: local, ingredientsSource: "database" };
-    if (fromPack?.length) return { ingredients: fromPack, ingredientsSource: "ai" };
     return {};
   }
 
@@ -85,7 +100,7 @@ export function MedicineForm({
         strength: known.strength,
         form: toForm(known.form),
         category: (known.category as MedCategory) ?? "general",
-        ...ingredientsFor(known.name ?? "", known.strength, known.ingredients),
+        ...ingredientsFor(known.name ?? "", known.strength),
       }),
     });
     setMsg(
@@ -107,22 +122,31 @@ export function MedicineForm({
     setBusy(true);
     setMsg(null);
     try {
-      const d = await readPack(file);
-      if (!d.name)
-        throw new Error("Couldn't find a medicine name in that photo. Try a clearer shot of the front of the pack.");
+      const photoKey = m.packImageKey ?? `pack-${uid()}`;
+      await saveFile(photoKey, file);
+      setPackPreview(URL.createObjectURL(file));
+      const ocr = await runLocalOcr(file).catch(() => undefined);
+      const d = await readPack(file, ocr?.text ?? "");
+      setPackScan(d);
+      setPackOcr(ocr);
       update({
-        name: d.name,
-        strength: d.strength || m.strength,
-        form: toForm(d.form),
-        category: (CATEGORIES.some((c) => c.value === d.category) ? d.category : "general") as MedCategory,
-        batch: d.batch || m.batch,
-        expiry: normaliseExpiry(d.expiry) ?? m.expiry,
+        ...(d.name && { name: d.name }),
+        ...(d.strength && { strength: d.strength }),
+        ...(d.form && { form: toForm(d.form) }),
+        ...(d.batch && { batch: d.batch }),
+        ...(d.expiry && { expiry: d.expiry }),
+        ...(d.manufacturer && { manufacturer: d.manufacturer }),
+        ...(d.packagingMaterial && { packagingMaterial: d.packagingMaterial }),
+        ...(d.ingredients?.length && { ingredients: d.ingredients, ingredientsSource: "local-catalogue" as const }),
         source: m.source === "barcode" ? "barcode" : "photo",
-        ...ingredientsFor(d.name, d.strength, d.ingredients),
+        packImageKey: photoKey,
+        packScan: d,
       });
       setMsg({
-        tone: "teal",
-        text: `Read "${d.name}"${d.expiry ? `, expiry ${d.expiry}` : ""}. Check the details below before saving.`,
+        tone: d.databaseMatch?.status === "verified-database-match" ? "teal" : "amber",
+        text: d.name
+          ? `Read "${d.name}"${d.expiry ? `, expiry ${d.expiry}` : ""}. Check the original pack and all fields before saving.`
+          : "No medicine name could be read confidently. Review the OCR and transcription, then enter the details manually.",
       });
     } catch (e) {
       setMsg({ tone: "red", text: (e as Error).message });
@@ -172,6 +196,21 @@ export function MedicineForm({
         </div>
       )}
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+      {packScan && <section className="space-y-3 border border-slate-300 bg-white p-3" aria-label="Pack scan evidence">
+        {packPreview && <img src={packPreview} alt="Original medicine package photo" className="max-h-72 w-full object-contain" />}
+        <div className="flex flex-wrap items-center gap-2"><strong className="text-sm">Pack scan evidence</strong><Badge tone={packScan.databaseMatch?.status === "verified-database-match" ? "green" : "amber"}>{packScan.databaseMatch?.status?.replaceAll("-", " ") ?? "database not checked"}</Badge></div>
+        <p className="text-sm text-slate-700">{packScan.databaseMatch?.reason}</p>
+        {packScan.expiryAsRead && <p className="text-sm">Expiry as read: <strong>{packScan.expiryAsRead}</strong> · {packScan.expiryStatus?.replaceAll("-", " ")} · model self-assessment {packScan.expiryConfidence ?? "not assessed"}. Confirm against the printed pack before saving.</p>}
+        {(packScan.expiryStatus === "unreadable" || packScan.expiryStatus === "invalid") && <Notice tone="amber">Expiry is unreadable or invalid. It has not been added; confirm it on the physical pack.</Notice>}
+        {packScan.compositionAsPrinted && <p className="whitespace-pre-wrap text-sm"><strong>Composition printed:</strong> {packScan.compositionAsPrinted}</p>}
+        {packScan.ingredients?.length ? <p className="text-sm"><strong>Catalogue composition:</strong> {packScan.ingredients.map((ingredient) => `${ingredient.name}${ingredient.mg ? ` ${ingredient.mg} mg` : ""}`).join(" + ")}. Excipients are unknown unless the manufacturer data explicitly includes them.</p> : <p className="text-sm text-slate-600">No database-confirmed ingredients. Composition printed by OCR/Gemini is shown for comparison only.</p>}
+        {packOcr && <details><summary className="cursor-pointer text-sm font-medium">Device OCR text (comparison only)</summary><p className="mt-2 whitespace-pre-wrap text-sm">{packOcr.text || "No text detected"}</p><p className="mt-1 text-xs text-slate-500">Tesseract score {Math.round(packOcr.meanEngineScore)} is not a calibrated confidence.</p></details>}
+        {packScan.transcription && <details><summary className="cursor-pointer text-sm font-medium">Gemini visual transcription</summary><p className="mt-2 whitespace-pre-wrap text-sm">{packScan.transcription}</p></details>}
+        {packOcrConflict?.hasConflict && <Notice tone="red">OCR and Gemini disagree. Resolve fields against the original pack before saving.</Notice>}
+        {packScan.databaseMatch?.candidates?.map((candidate) => <p key={candidate.name} className="text-xs text-slate-600">Candidate: {candidate.name} · {candidate.form} · {candidate.manufacturer || "manufacturer unknown"}</p>)}
+        {packScan.chemicalReferences?.map((chemical) => <p key={chemical.cid} className="text-xs text-slate-600">Chemical reference: {chemical.ingredient}{chemical.molecularFormula ? ` (${chemical.molecularFormula})` : ""}{chemical.molecularWeight ? `, molecular weight ${chemical.molecularWeight}` : ""} · <a className="underline" href={chemical.url} target="_blank" rel="noreferrer">PubChem CID {chemical.cid}</a></p>)}
+        {packScan.sourceReferences?.map((source) => <a key={source.label} className="mr-3 inline-block text-xs underline" href={source.url} target="_blank" rel="noreferrer">{source.label}</a>)}
+      </section>}
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Medicine name *">
@@ -213,6 +252,21 @@ export function MedicineForm({
           hint='If the pack only says a month (e.g. "08/2027"), pick the last day of that month.'
         >
           <Input type="date" value={m.expiry ?? ""} onChange={(e) => update({ expiry: e.target.value || undefined })} />
+        </Field>
+        <Field label="Manufacturer">
+          <Input value={m.manufacturer ?? ""} onChange={(e) => update({ manufacturer: e.target.value || undefined })} />
+        </Field>
+        <Field label="Packaging material" hint="Unknown by default. Recycling acceptance depends on your local collector.">
+          <Select value={m.packagingMaterial ?? "unknown"} onChange={(e) => update({ packagingMaterial: e.target.value as Medicine["packagingMaterial"] })}>
+            <option value="unknown">Unknown / not checked</option>
+            <option value="aluminium-blister">Aluminium blister</option>
+            <option value="plastic-blister">Plastic blister</option>
+            <option value="glass-bottle">Glass bottle</option>
+            <option value="plastic-container">Plastic container</option>
+            <option value="cardboard-box">Cardboard box</option>
+            <option value="paper-leaflet">Paper leaflet</option>
+            <option value="other">Other</option>
+          </Select>
         </Field>
         <Field label="Quantity left">
           <Input
@@ -308,6 +362,7 @@ export function MedicineForm({
         <Input value={m.batch ?? ""} onChange={(e) => update({ batch: e.target.value })} />
       </Field>
 
+      {m.packagingMaterial && m.packagingMaterial !== "unknown" && <p className="text-xs text-amber-800">Material identified by user. MedCycle has not verified whether your local recycling program accepts it; check with the local collector.</p>}
       <div className="flex justify-end gap-2 pt-2">
         <Button type="button" variant="ghost" onClick={onCancel}>
           Cancel

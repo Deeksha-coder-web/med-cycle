@@ -1,7 +1,7 @@
 import "server-only";
 import { GoogleGenAI, type GenerateContentParameters } from "@google/genai";
 
-export const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-flash-latest";
+export const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 /**
  * Tried in order when the main model is overloaded or too slow. The newest models are often
  * "experiencing high demand", while slightly older ones answer in a second or two.
@@ -104,6 +104,15 @@ async function withFallback<T>(
 
 export function generate(ai: GoogleGenAI, params: Params, timeoutMs = 25_000) {
   return withFallback(params, timeoutMs, (p) => ai.models.generateContent(p));
+}
+
+/** Single-model, single-request path for prescription images; never resends sensitive images as fallback. */
+export function generatePrimary(ai: GoogleGenAI, params: Params, timeoutMs = 25_000) {
+  return ai.models.generateContent({
+    ...params,
+    model: GEMINI_MODEL,
+    config: { ...params.config, abortSignal: AbortSignal.timeout(timeoutMs) },
+  });
 }
 
 /** Streaming version. The timeout covers only the wait for the stream to start. */

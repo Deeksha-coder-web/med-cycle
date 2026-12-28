@@ -1,25 +1,22 @@
-"use client";
+﻿"use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Camera, CheckCircle2, Loader2, Plus, ScrollText, Sparkles, Trash2, X } from "lucide-react";
+import { CheckCircle2, Loader2, ScrollText, Sparkles, Trash2, X } from "lucide-react";
 import { PhotoInput } from "@/components/PhotoInput";
-import { WarningList } from "@/components/Safety";
 import { Badge, Button, Card, Empty, Input, Notice, PageHeader } from "@/components/ui";
-import { analysePrescription, readPack } from "@/lib/api";
-import type { AnalysedItem, Candidate, FieldStatus } from "@/lib/rxanalyse";
-import { allergyMatches, duplicateWarnings, lookupIngredients } from "@/lib/drugs";
-import { compressImage, saveFile } from "@/lib/files";
-import { courseProgress, scheduleFromPrescription, unitsFromDosage } from "@/lib/prescriptions";
+import { analysePrescription } from "@/lib/api";
+import type { AnalysedItem } from "@/lib/rxanalyse";
+import { loadFile, saveFile } from "@/lib/files";
+import { courseProgress } from "@/lib/prescriptions";
+import { runLocalOcr, type LocalOcrResult } from "@/lib/prescriptionOcr";
+import { medicinesFromPatientConfirmedPrescription } from "@/lib/medicationScheduling";
+import { durationDaysFromWritten } from "@/lib/prescriptionValidation";
+import { canCreatePatientSchedule, canSavePrescriptionRecord, prescriptionFieldConflicts, requiresVisionFallback, userEnteredFieldStatus, withExplicitVisionConsent } from "@/lib/prescriptionFlow";
 import { useHydrated, useStore } from "@/lib/store";
-import type { HealthRecord, Ingredient, Medicine, PackData, PrescriptionData, PrescriptionItem } from "@/lib/types";
-import { cn, formatDate, formatTime, isoDate, toForm, uid } from "@/lib/utils";
+import type { HealthRecord, Ingredient, PrescriptionData, PrescriptionItem, PrescriptionPipelineEvidence, PrescriptionReview } from "@/lib/types";
+import { cn, formatDate, formatTime, uid } from "@/lib/utils";
 
-type FieldKey = "name" | "strength" | "times" | "units" | "durationDays" | "instructions";
-/**
- * One medicine under review. `unread`: the dose times are a blank or a guess, not a decision.
- * `tags`: where each field's value came from (our rules, the database, the AI, or the student).
- */
 type Row = PrescriptionItem & {
   selected: boolean;
   times: string[];
@@ -27,7 +24,7 @@ type Row = PrescriptionItem & {
   unread?: boolean;
   ingredients?: Ingredient[];
   analysis?: AnalysedItem;
-  tags: Partial<Record<FieldKey, { status: FieldStatus | "you"; why?: string }>>;
+  reminderTimeText?: string;
 };
 type Item = {
   id: string;
@@ -37,77 +34,52 @@ type Item = {
   data?: PrescriptionData;
   rows: Row[];
   error?: string;
-  /** Which Gemini model read the photo (backups are less accurate on handwriting). */
+  ocr?: LocalOcrResult;
+  ocrData?: PrescriptionData;
+  ocrConflict?: string;
+  stage?: string;
+  stageProgress?: number;
+  geminiConsent?: boolean;
+  externalAiUsed?: boolean;
+  externalAiAttempted?: boolean;
+  visionComplete?: boolean;
+  provider?: "gemini" | "openai";
+  aiTranscription?: string;
+  databaseMatches?: PrescriptionPipelineEvidence["databaseMatches"];
+  conflictingFields?: string[];
+  saved?: boolean;
+  scheduleConfirmed?: boolean;
+  scheduleStartDate?: string;
+  scheduleCreated?: boolean;
+  review?: PrescriptionReview;
+  patientAccepted?: boolean;
+  existingRecordId?: string;
+  existingFileKey?: string;
+  /** Which Gemini model read the photo. */
   model?: string;
-  /** Does each medicine fit the diagnosis? Indexed like `rows`. */
-  fit?: { state: "checking" } | { state: "done"; results: Fit[] } | { state: "failed"; error: string };
 };
-type Fit = { index: number; verdict: "treats" | "supports" | "unclear" | "unusual"; reason: string };
-
-async function checkFit(data: PrescriptionData, rows: Row[]): Promise<Fit[]> {
-  const res = await fetch("/api/rx-fit", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      diagnosis: data.diagnosis,
-      medicines: rows.map((r) => ({
-        name: r.name,
-        ingredients: r.ingredients?.map((x) => `${x.name}${x.mg ? ` ${x.mg}mg` : ""}`).join(" + "),
-        use:
-          r.analysis?.match.status === "exact" || r.analysis?.match.status === "likely"
-            ? r.analysis.match.best?.use
-            : undefined,
-        dosing: [r.frequency, r.durationDays ? `x${r.durationDays}d` : ""].filter(Boolean).join(" "),
-      })),
-    }),
-  });
-  const json = await res.json();
-  if (!res.ok) throw new Error(json.error ?? "Check failed.");
-  return json.medicines ?? [];
-}
 
 function toRows(data: PrescriptionData, analysis: AnalysedItem[]): Row[] {
   return (data.medicines ?? []).map((m, i) => {
     const a = analysis[i];
-    if (a) {
-      const meal = a.meal.status === "confirmed" ? a.meal.value : undefined;
-      return {
-        ...m,
-        name: a.name.value,
-        strength: a.strength.value,
-        form: a.form.value ?? m.form,
-        frequency: a.frequency ?? m.frequency,
-        durationDays: a.durationDays.value,
-        instructions: [meal, m.instructions].filter((x, k, all) => x && all.indexOf(x) === k).join(" · ") || undefined,
-        selected: true,
-        times: a.times.value,
-        units: a.units.value,
-        unread: a.times.status === "missing" || a.times.status === "ai",
-        ingredients: a.ingredients,
-        analysis: a,
-        tags: {
-          name: { status: a.name.status, why: a.name.why },
-          strength: { status: a.strength.status, why: a.strength.why },
-          times: { status: a.times.status, why: a.times.why },
-          units: { status: a.units.status, why: a.units.why },
-          durationDays: { status: a.durationDays.status, why: a.durationDays.why },
-          instructions: {
-            status: a.meal.status === "confirmed" ? "confirmed" : m.instructions ? "ai" : "missing",
-            why: a.meal.why,
-          },
-        },
-      };
-    }
-    const schedule = scheduleFromPrescription(m.frequency, m.timesPerDay, m.instructions);
-    // Without the dosing as written (1-0-1, BD, SOS…), any times are the AI's guess, so the student must confirm them.
-    const unread = !m.frequency?.trim() && !/\b(sos|prn|as needed)\b/i.test(m.instructions ?? "");
+    const name = m.nameAsWritten || m.name || "";
+    const dosage = m.dosageAsWritten || m.dosage;
+    const frequency = m.frequencyAsWritten || m.frequency;
+    const durationDays = m.durationAsWritten ? m.durationDays : undefined;
     return {
       ...m,
+      name,
+      strength: m.strengthAsWritten || m.strength,
+      dosage,
+      frequency,
+      durationDays,
+      instructions: [m.foodInstructionsAsWritten, m.otherInstructionsAsWritten, m.instructions].filter(Boolean).join(" Â· ") || undefined,
       selected: true,
-      times: schedule.times,
-      units: unitsFromDosage(m.dosage) ?? schedule.units,
-      unread,
-      tags: {},
+      times: [],
+      units: undefined,
+      unread: !name || !dosage || !frequency || Boolean(m.unreadableFields?.length),
+      ingredients: undefined,
+      analysis: a,
     };
   });
 }
@@ -120,7 +92,7 @@ function toItem(row: Row): PrescriptionItem {
   delete item.unread;
   delete item.ingredients;
   delete item.analysis;
-  delete item.tags;
+  delete item.reminderTimeText;
   return item as PrescriptionItem;
 }
 
@@ -128,52 +100,146 @@ export default function PrescriptionsPage() {
   const [items, setItems] = useState<Item[]>([]);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  const [storedRecords] = useStore("records");
+  const hydrated = useHydrated();
+  const openedReviewId = useRef<string | null>(null);
 
   useEffect(() => () => items.forEach((i) => URL.revokeObjectURL(i.preview)), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!hydrated) return;
+    const reviewId = new URLSearchParams(window.location.search).get("review");
+    if (!reviewId || openedReviewId.current === reviewId) return;
+    const record = storedRecords.find((candidate) => candidate.id === reviewId && candidate.type === "prescription");
+    if (!record?.fileKey || !record.extracted) return;
+    openedReviewId.current = reviewId;
+    void loadFile(record.fileKey).then((photo) => {
+      if (!photo) return;
+      const reading = record.prescriptionReview?.reviewedData ?? record.extracted!;
+      setItems((current) => current.some((entry) => entry.existingRecordId === reviewId) ? current : [
+        ...current,
+        {
+          id: uid(),
+          photo,
+          preview: URL.createObjectURL(photo),
+          status: "review",
+          saved: true,
+          data: record.extracted,
+          rows: toRows(reading, []),
+          review: record.prescriptionReview,
+          existingRecordId: record.id,
+          existingFileKey: record.fileKey,
+          ocr: record.prescriptionPipeline?.ocrTranscription || record.prescriptionReview?.localOcrText
+            ? { text: record.prescriptionPipeline?.ocrTranscription || record.prescriptionReview?.localOcrText || "", meanEngineScore: 0, engine: "tesseract-local" }
+            : undefined,
+          ocrConflict: record.prescriptionPipeline?.conflictingFields.join(" ") || record.prescriptionReview?.ocrConflict,
+          aiTranscription: record.prescriptionPipeline?.aiTranscription,
+          provider: record.prescriptionPipeline?.aiProvider,
+          model: record.prescriptionPipeline?.aiModel,
+          externalAiUsed: record.prescriptionPipeline?.externalAiUsed,
+          externalAiAttempted: record.prescriptionPipeline?.externalAiAttempted,
+          visionComplete: Boolean(record.prescriptionPipeline?.aiTranscription),
+          databaseMatches: record.prescriptionPipeline?.databaseMatches,
+          conflictingFields: record.prescriptionPipeline?.conflictingFields,
+        },
+      ]);
+    });
+  }, [hydrated, storedRecords]);
 
   const update = (id: string, patch: Partial<Item>) =>
     setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)));
 
-  async function add(file: File) {
-    const photo = await compressImage(file, 2000, 0.9);
+  function add(file: File) {
+    const id = uid();
+    const preview = URL.createObjectURL(file);
     setDone(null);
-    setItems((prev) => [
-      ...prev,
-      { id: uid(), photo, preview: URL.createObjectURL(photo), status: "waiting", rows: [] },
-    ]);
+    setItems((prev) => [...prev, { id, photo: file, preview, status: "waiting", rows: [] }]);
   }
 
   async function readAll() {
     setBusy(true);
     for (const item of items.filter((i) => i.status === "waiting" || i.status === "failed")) {
-      update(item.id, { status: "reading", error: undefined });
+      update(item.id, { status: "reading", stage: "Preparing prescription photo", stageProgress: 0, error: undefined });
+      let localOcr: LocalOcrResult | undefined;
       try {
-        const { data, analysis, model } = await analysePrescription(item.photo);
-        const rows = toRows(data, analysis);
-        if (!rows.length)
-          update(item.id, {
-            status: "failed",
-            error: data.unreadable || "No medicines found. Try a clearer, well-lit photo.",
-          });
-        else {
-          update(item.id, {
-            status: "review",
-            data,
-            rows,
-            model,
-            fit: data.diagnosis ? { state: "checking" } : undefined,
-          });
-          // Second opinion on the whole prescription: does each medicine fit the diagnosis? Runs in the background.
-          if (data.diagnosis)
-            checkFit(data, rows)
-              .then((results) => update(item.id, { fit: { state: "done", results } }))
-              .catch((e) => update(item.id, { fit: { state: "failed", error: (e as Error).message } }));
-        }
+        if (!item.photo.type.startsWith("image/")) throw new Error("Choose an image file for the prescription.");
+        if (!["image/jpeg", "image/png", "image/webp"].includes(item.photo.type)) throw new Error("Use a JPEG, PNG, or WebP prescription photo.");
+        update(item.id, { stage: "Running local OCR" });
+        const ocr = await runLocalOcr(item.photo, (progress) => update(item.id, { stageProgress: Math.round(progress * 100) }), false);
+        localOcr = ocr;
+        update(item.id, { ocr, stage: "Checking medicine database", stageProgress: undefined });
+        const response = await fetch("/api/prescriptions/ocr", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: ocr.text }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "The local medicine database check failed.");
+        const data = result.data as PrescriptionData;
+        const rows = toRows(data, []);
+        if (!rows.length) rows.push({
+          name: "", selected: true, times: [], unread: true, raw: "",
+          unreadableFields: ["name", "strength", "dosage", "frequency", "duration"],
+          fieldStatus: { medicineName: "unreadable", strength: "unreadable", dosage: "unreadable", frequency: "unreadable", duration: "unreadable" },
+        });
+        const databaseMatches = (result.databaseMatches ?? []) as PrescriptionPipelineEvidence["databaseMatches"];
+        update(item.id, {
+          status: "review", stage: result.reliable ? "Reliable catalogue match found" : "Medicine match uncertain",
+          data, ocrData: data, rows, ocr, databaseMatches,
+        });
       } catch (e) {
-        update(item.id, { status: "failed", error: (e as Error).message });
+        if (localOcr) {
+          const data: PrescriptionData = { originalTranscription: localOcr.text, medicines: [] };
+          update(item.id, {
+            status: "review", stage: "Medicine catalogue unavailable", ocr: localOcr, ocrData: data, data, databaseMatches: [],
+            rows: [{ name: "", selected: true, times: [], unread: true, raw: "", unreadableFields: ["name"] }],
+            error: `Local OCR finished, but catalogue matching failed: ${(e as Error).message}. You can still inspect and save the transcription or choose AI vision.`,
+          });
+        } else update(item.id, { status: "failed", stage: "Reading failed", error: (e as Error).message });
       }
     }
     setBusy(false);
+  }
+
+  async function retryWithGemini(id: string) {
+    const item = items.find((candidate) => candidate.id === id);
+    if (!item?.geminiConsent) {
+      update(id, { error: "Enable Gemini consent for this photo before retrying AI analysis." });
+      return;
+    }
+    setBusy(true);
+    update(id, { status: "reading", stage: "Sending this photo for AI analysis", error: undefined, geminiConsent: false, externalAiAttempted: true, visionComplete: false });
+    try {
+      const { data: aiData, provider, model } = await withExplicitVisionConsent(item.geminiConsent, () => analysePrescription(item.photo, true));
+      update(id, { stage: "Comparing OCR, AI and catalogue matches" });
+      const matchResponse = await fetch("/api/prescriptions/ocr", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ medicines: aiData.medicines, text: aiData.originalTranscription ?? "" }),
+      });
+      const matchResult = await matchResponse.json();
+      if (!matchResponse.ok) throw new Error(matchResult.error || "The medicine database could not compare the AI reading.");
+      const aiParsed = matchResult.data as PrescriptionData;
+      // Keep the vision model's field-by-field reading, adding only database match evidence.
+      aiData.medicines = aiData.medicines.map((medicine, index) => ({
+        ...medicine, databaseMatch: aiParsed.medicines[index]?.databaseMatch,
+        normalizedName: aiParsed.medicines[index]?.normalizedName || medicine.normalizedName,
+        fieldStatus: { ...medicine.fieldStatus, medicineName: aiParsed.medicines[index]?.fieldStatus?.medicineName || "uncertain" },
+      }));
+      const conflicts = prescriptionFieldConflicts(item.ocrData ?? item.data, aiData);
+      const rows = toRows(aiData, []);
+      if (!rows.length) rows.push({ name: "", selected: true, times: [], unread: true, raw: "", unreadableFields: ["name"] });
+      update(id, {
+        status: "review", stage: "Result ready to inspect", data: aiData, rows, provider, model,
+        externalAiUsed: true, externalAiAttempted: true, visionComplete: true, aiTranscription: aiData.originalTranscription, databaseMatches: aiParsed.medicines.map((medicine) => ({
+          medicineName: medicine.name, status: medicine.databaseMatch?.status ?? "not-found",
+          candidate: medicine.databaseMatch?.candidate, candidates: medicine.databaseMatch?.candidates,
+          reason: medicine.databaseMatch?.reason ?? "No catalogue result.",
+        })),
+        conflictingFields: conflicts, ocrConflict: conflicts.join(" "),
+      });
+    } catch (e) {
+      update(id, { status: "review", stage: "Gemini analysis failed", error: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
   }
 
   function remove(id: string) {
@@ -191,14 +257,14 @@ export default function PrescriptionsPage() {
       <PageHeader
         eyebrow="Prescription manager"
         title="Prescriptions"
-        subtitle="Upload your prescriptions. MedCycle reads each one, checks it against your other medicines, then builds your schedule and reminds you."
+        subtitle="Upload a prescription to read it on this device, inspect or correct the transcription, then save it. Medication tracking is a separate step."
       />
 
       <ol className="mb-6 grid border-l border-t border-slate-900 sm:grid-cols-3">
         {[
           ["01", "Upload", "Photograph or upload one or more prescriptions."],
-          ["02", "Check", "Confirm what was read. Clashes and allergies are flagged."],
-          ["03", "Track", "Doses are scheduled, reminded and counted for each course."],
+          ["02", "Read", "OCR runs first; vision is optional for unclear text."],
+          ["03", "Save or track", "Save the transcription, then separately confirm any tracking."],
         ].map(([n, t, d]) => (
           <li key={n} className="border-b border-r border-slate-900 bg-white p-4">
             <p className="label-caption">{n}</p>
@@ -213,9 +279,6 @@ export default function PrescriptionsPage() {
           <Notice tone="teal">
             <span className="flex flex-wrap items-center gap-2">
               <CheckCircle2 size={16} /> {done}
-              <Link href="/" className="font-medium underline">
-                See today&apos;s schedule
-              </Link>
             </span>
           </Notice>
         </div>
@@ -227,6 +290,7 @@ export default function PrescriptionsPage() {
           Lay each one flat in good light. You can pick several files at once.
         </p>
         <PhotoInput onPick={add} disabled={busy} multiple />
+        <p className="mt-4 text-sm text-slate-600">OCR runs in this browser. Extracted text is checked against the app&apos;s local medicine catalogue; the photo stays on this device unless you separately authorize vision analysis for that photo.</p>
         {items.length > 0 && (
           <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-slate-300 pt-4">
             <div className="flex flex-wrap gap-2">
@@ -249,14 +313,12 @@ export default function PrescriptionsPage() {
             {pending > 0 && (
               <Button onClick={readAll} disabled={busy}>
                 {busy ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
-                {busy ? "Reading…" : `Read ${pending} prescription${pending > 1 ? "s" : ""}`}
+                {busy ? "Readingâ€¦" : `Read ${pending} prescription${pending > 1 ? "s" : ""}`}
               </Button>
             )}
           </div>
         )}
-        <p className="mt-3 text-xs text-slate-500">
-          Photos are sent to Google Gemini to be read. The photos and results are stored only on this device.
-        </p>
+        <p className="mt-2 text-xs text-slate-500">The original photo stays on this device unless you explicitly authorize AI analysis for that photo. OCR confidence is an engine score, not a measure that the transcription is correct.</p>
       </Card>
 
       <div className="space-y-6">
@@ -264,8 +326,10 @@ export default function PrescriptionsPage() {
           <ReviewItem
             key={item.id}
             item={item}
+            busy={busy}
             onChange={(patch) => update(item.id, patch)}
             onRemove={() => remove(item.id)}
+            onGeminiFallback={() => retryWithGemini(item.id)}
             onSaved={(msg) => {
               setDone(msg);
               remove(item.id);
@@ -281,461 +345,272 @@ export default function PrescriptionsPage() {
 
 function ReviewItem({
   item,
+  busy,
   onChange,
   onRemove,
   onSaved,
+  onGeminiFallback,
 }: {
   item: Item;
+  busy: boolean;
   onChange: (patch: Partial<Item>) => void;
   onRemove: () => void;
   onSaved: (msg: string) => void;
+  onGeminiFallback: () => void;
 }) {
-  const [medicines, setMedicines] = useStore("medicines");
+  const [, setMedicines] = useStore("medicines");
   const [records, setRecords] = useStore("records");
-  const [profile] = useStore("profile");
   const { data, rows } = item;
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [saveError, setSaveError] = useState("");
   if (item.status === "waiting") return null;
-
-  const editRow = (i: number, patch: Partial<Row>) =>
-    onChange({
-      rows: rows.map((r, j) => {
-        if (j !== i) return r;
-        const tags = { ...r.tags };
-        for (const k of Object.keys(patch) as FieldKey[]) if (k in tags) tags[k] = { status: "you" };
-        return { ...r, ...patch, tags };
-      }),
-    });
-  /** The handwriting couldn't be matched: use what's printed on the strip the pharmacy gave instead. */
-  const fromPack = (i: number, d: PackData) =>
-    onChange({
-      rows: rows.map((r, j) =>
-        j === i
-          ? {
-              ...r,
-              name: d.name || r.name,
-              strength: d.strength || r.strength,
-              form: d.form || r.form,
-              ingredients: d.ingredients?.length ? d.ingredients : r.ingredients,
-              tags: {
-                ...r.tags,
-                name: { status: "you", why: "Read from the strip" },
-                ...(d.strength ? { strength: { status: "you" as const, why: "Read from the strip" } } : {}),
-              },
-              analysis: r.analysis && { ...r.analysis, match: { ...r.analysis.match, status: "exact" } },
-            }
-          : r,
-      ),
-    });
-  const pick = (i: number, c: Candidate) =>
-    onChange({
-      rows: rows.map((r, j) =>
-        j === i
-          ? {
-              ...r,
-              name: c.name,
-              form: c.form || r.form,
-              ingredients: c.ingredients,
-              tags: { ...r.tags, name: { status: "you", why: `You chose ${c.name}` } },
-              analysis: r.analysis && { ...r.analysis, match: { ...r.analysis.match, status: "exact" } },
-            }
-          : r,
-      ),
-    });
-  const active = medicines.filter((m) => m.status === "active" && m.ingredients?.length);
-  const selectedCount = rows.filter((r) => r.selected && r.name.trim()).length;
-  const unreadCount = rows.filter((r) => r.selected && r.unread).length;
-
-  async function save() {
-    if (!data) return;
-    const today = isoDate();
-    const rxId = uid();
-    const selected = rows.filter((r) => r.selected && r.name.trim());
-    const meds: Medicine[] = selected.map((r) => {
-      const ingredients = r.ingredients ?? lookupIngredients(r.name, r.strength);
-      let endDate: string | undefined;
-      if (r.durationDays) {
-        const d = new Date();
-        d.setDate(d.getDate() + r.durationDays - 1);
-        endDate = isoDate(d);
-      }
-      return {
-        id: uid(),
-        name: r.name.trim(),
-        strength: r.strength,
-        form: toForm(r.form),
-        category: "general",
-        times: [...r.times].sort(),
-        unitsPerDose: r.units,
-        instructions: [r.dosage, r.frequency, r.instructions].filter(Boolean).join(" · "),
-        startDate: today,
-        endDate,
-        status: "active",
-        source: "prescription",
-        prescriptionId: rxId,
-        addedAt: Date.now(),
-        events: [{ type: "added", at: Date.now(), detail: "From prescription" }],
-        ...(ingredients && { ingredients, ingredientsSource: "database" as const }),
-      };
-    });
-    const fileKey = "rx-" + uid();
-    await saveFile(fileKey, item.photo);
-    const record: HealthRecord = {
-      id: rxId,
-      title: `Prescription${data.doctorName ? ` – ${data.doctorName}` : ""}`,
-      type: "prescription",
-      issuer: data.clinic || data.doctorName,
-      issueDate: data.date || today,
-      fileKey,
-      fileName: "prescription.jpg",
-      mime: item.photo.type || "image/jpeg",
-      extracted: { ...data, medicines: selected.map(toItem) },
-      notes: data.diagnosis,
-      createdAt: Date.now(),
-    };
-    setRecords([record, ...records]);
-    setMedicines((prev) => [...meds, ...prev]);
-    onSaved(
-      `Saved${data.doctorName ? ` ${data.doctorName}'s` : " the"} prescription and scheduled ${meds.length} medicine${meds.length === 1 ? "" : "s"}.`,
-    );
-  }
-
-  return (
-    <section className="border-2 border-slate-900 bg-white">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-slate-900 px-4 py-2">
-        <p className="font-mono text-xs uppercase tracking-wide text-slate-600">
-          Rx · {data?.date ? formatDate(data.date) : "date not read"}
-          {data?.doctorName && ` · ${data.doctorName}`}
-          {data?.clinic && ` · ${data.clinic}`}
-        </p>
-        <Button size="sm" variant="ghost" onClick={onRemove} aria-label="Discard this prescription">
-          <X size={14} /> Discard
-        </Button>
-      </header>
-      <div className="grid gap-5 p-4 lg:grid-cols-5">
-        <div className="lg:col-span-2">
+  if (item.status === "reading") return (
+    <section className="soft-card bg-white p-4 sm:p-6" role="status" aria-live="polite">
+      <div className="mx-auto max-w-xl">
+        <div className="scan-frame mx-auto flex max-h-[65vh] min-h-64 items-center justify-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={item.preview}
-            alt="Prescription photo"
-            className="max-h-[28rem] w-full object-contain ring-1 ring-slate-300"
-          />
+          <img src={item.preview} alt="Your prescription being read" className="block max-h-[65vh] w-full object-contain" />
+          <span className="scan-beam" aria-hidden="true" />
         </div>
-        <div className="space-y-4 lg:col-span-3">
-          {item.status === "reading" && (
-            <p className="flex items-center gap-2 text-sm text-slate-600">
-              <Loader2 size={16} className="animate-spin" /> Reading the prescription…
-            </p>
-          )}
-          {item.status === "failed" && <Notice tone="red">{item.error}</Notice>}
-          {item.status === "review" && data && (
-            <>
-              <Notice tone="amber">
-                Handwriting can be misread. Check every line against the photo before saving, and confirm with your
-                pharmacist if anything is unclear.
-                {item.model && /lite/i.test(item.model) && (
-                  <span className="mt-1 block font-medium">
-                    Google&apos;s main model was busy, so a lighter backup model read this. It is less accurate on
-                    handwriting: if names look wrong, discard and read it again later.
-                  </span>
-                )}
-              </Notice>
-              {data.diagnosis ? (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                  <span>
-                    <span className="label-caption mr-2">Diagnosis</span>
-                    {data.diagnosis}
-                  </span>
-                  {item.fit?.state === "checking" && (
-                    <span className="flex items-center gap-1 font-mono text-xs uppercase text-slate-500">
-                      <Loader2 size={12} className="animate-spin" /> Checking medicines against it…
-                    </span>
-                  )}
-                  {item.fit?.state === "failed" && (
-                    <span className="text-xs text-slate-500">
-                      Couldn&apos;t check against the diagnosis: {item.fit.error}
-                    </span>
-                  )}
-                  {item.fit?.state === "done" && (
-                    <button
-                      className="font-mono text-xs uppercase text-slate-600 underline"
-                      onClick={() => {
-                        onChange({ fit: { state: "checking" } });
-                        checkFit(data, rows)
-                          .then((results) => onChange({ fit: { state: "done", results } }))
-                          .catch((e) => onChange({ fit: { state: "failed", error: (e as Error).message } }));
-                      }}
-                    >
-                      Check again
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <p className="text-xs text-slate-500">
-                  No diagnosis was written, so the medicines can&apos;t be checked against it.
-                </p>
-              )}
-              <ul className="space-y-4">
-                {rows.map((r, i) => {
-                  const ingredients = r.ingredients ?? lookupIngredients(r.name, r.strength);
-                  const siblings = rows
-                    .map((o, j) => ({ o, j }))
-                    .filter(({ o, j }) => j !== i && o.selected)
-                    .map(({ o, j }) => ({
-                      id: `row-${j}`,
-                      name: o.name,
-                      ingredients: o.ingredients ?? lookupIngredients(o.name, o.strength) ?? undefined,
-                    }));
-                  const match = r.analysis?.match;
-                  const fit = item.fit?.state === "done" ? item.fit.results.find((f) => f.index === i) : undefined;
-                  const changes = (Object.entries(r.tags) as [FieldKey, { status: string; why?: string }][]).filter(
-                    ([, t]) => (t.status === "corrected" || t.status === "database") && t.why,
-                  );
-                  const warnings =
-                    r.selected && ingredients
-                      ? [
-                          ...allergyMatches(ingredients, profile.allergies),
-                          ...duplicateWarnings(ingredients, [...active, ...siblings]),
-                        ]
-                      : [];
-                  return (
-                    <li key={i} className={cn("border-t border-slate-900 pt-3", !r.selected && "opacity-50")}>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={r.selected}
-                          onChange={(e) => editRow(i, { selected: e.target.checked })}
-                          aria-label={`Include ${r.name}`}
-                          className="h-4 w-4 accent-slate-900"
-                        />
-                        <Input
-                          value={r.name}
-                          onChange={(e) => editRow(i, { name: e.target.value })}
-                          aria-label="Medicine name"
-                          className="font-serif text-lg font-semibold"
-                        />
-                      </div>
-                      <div className="mt-1.5 space-y-2 pl-6">
-                        {fit && <FitLine fit={fit} diagnosis={data.diagnosis} />}
-                        {r.analysis?.raw && (
-                          <p className="font-mono text-xs text-slate-600">
-                            <span className="uppercase tracking-wide">Written:</span> &ldquo;{r.analysis.raw}&rdquo;
-                          </p>
-                        )}
-                        {match && (match.status === "exact" || r.tags.name?.status === "you") && ingredients ? (
-                          <Badge tone="green">
-                            In medicine database ·{" "}
-                            {ingredients.map((x) => `${x.name}${x.mg ? ` ${x.mg} mg` : ""}`).join(" + ")}
-                          </Badge>
-                        ) : match?.foreign && r.tags.name?.status !== "you" ? (
-                          <Badge tone="amber">
-                            {match.foreign.source === "fda"
-                              ? `US brand of ${match.foreign.composition} (FDA list) · check the pack`
-                              : `AI: brand of ${match.foreign.composition}${match.foreign.country ? ` (${match.foreign.country})` : ""} · check the pack`}
-                          </Badge>
-                        ) : match?.consensus && r.tags.name?.status !== "you" ? (
-                          <Badge tone="amber">Brand unclear · but every close match is {match.consensus}</Badge>
-                        ) : match?.status === "likely" ? (
-                          <Badge tone="amber">Closest match in database · {match.best?.composition}</Badge>
-                        ) : match ? (
-                          <Badge tone="red">
-                            <AlertTriangle size={11} />{" "}
-                            {match.status === "notfound"
-                              ? "Not found in the medicine database"
-                              : "Not sure which medicine this is"}
-                          </Badge>
-                        ) : ingredients ? (
-                          <Badge tone="green">Recognised · {ingredients.map((x) => x.name).join(" + ")}</Badge>
-                        ) : (
-                          <Badge tone="amber">
-                            <AlertTriangle size={11} /> Not recognised · check the spelling
-                          </Badge>
-                        )}
-                        {match &&
-                          match.status !== "exact" &&
-                          r.tags.name?.status !== "you" &&
-                          (match.best || match.alternatives.length > 0) && (
-                            <div>
-                              <p className="mb-1 text-xs text-slate-600">
-                                {match.foreign
-                                  ? "If your strip shows one of these instead, pick it:"
-                                  : match.status === "likely"
-                                    ? "Not this one? Other close matches:"
-                                    : "Did you mean one of these? Pick the one on your strip or ask the pharmacist."}
-                              </p>
-                              <div className="flex flex-wrap gap-1.5">
-                                {[
-                                  ...(match.status === "likely" ? [] : match.best ? [match.best] : []),
-                                  ...match.alternatives,
-                                ]
-                                  .slice(0, 5)
-                                  .map((c) => (
-                                    <button
-                                      key={c.name}
-                                      onClick={() => pick(i, c)}
-                                      className="border border-slate-400 px-2 py-1 text-left text-xs hover:border-slate-900 hover:bg-slate-100"
-                                    >
-                                      <span className="font-medium">{c.name}</span>
-                                      {c.composition && (
-                                        <span className="block font-mono text-[10px] text-slate-500">
-                                          {c.composition}
-                                        </span>
-                                      )}
-                                    </button>
-                                  ))}
-                              </div>
-                            </div>
-                          )}
-                        {((match && match.status !== "exact" && r.tags.name?.status !== "you") ||
-                          (!match && !ingredients)) && <StripReader onRead={(d) => fromPack(i, d)} />}
-                      </div>
-                      <div className="mt-2 grid grid-cols-2 gap-2 pl-6 sm:grid-cols-4">
-                        <Small
-                          label="Strength"
-                          tag={r.tags.strength}
-                          value={r.strength}
-                          onChange={(v) => editRow(i, { strength: v })}
-                        />
-                        <Small label="As written" value={r.frequency} onChange={(v) => editRow(i, { frequency: v })} />
-                        <Small
-                          label="Per dose"
-                          tag={r.tags.units}
-                          value={r.units?.toString()}
-                          type="number"
-                          onChange={(v) => editRow(i, { units: v === "" ? undefined : Number(v) })}
-                        />
-                        <Small
-                          label="Days"
-                          tag={r.tags.durationDays}
-                          value={r.durationDays?.toString()}
-                          type="number"
-                          onChange={(v) => editRow(i, { durationDays: v === "" ? undefined : Number(v) })}
-                        />
-                      </div>
-                      <div className="mt-2 pl-6">
-                        {r.unread && r.selected && (
-                          <div className="mb-2 flex flex-wrap items-center gap-2 border-l-4 border-red-700 bg-red-50 px-3 py-2 text-sm text-red-900">
-                            <AlertTriangle size={14} /> The dosing (like 1-0-1) wasn&apos;t read
-                            {r.times.length ? ", so these times are a guess" : ""}. Check them against the prescription
-                            and edit, or
-                            {r.times.length > 0 && (
-                              <button className="font-medium underline" onClick={() => editRow(i, { unread: false })}>
-                                confirm these times
-                              </button>
-                            )}
-                            {r.times.length > 0 && "or"}
-                            <button
-                              className="font-medium underline"
-                              onClick={() => editRow(i, { unread: false, times: [] })}
-                            >
-                              mark it as needed only
-                            </button>
-                          </div>
-                        )}
-                        <TimesEditor
-                          times={r.times}
-                          tag={r.tags.times}
-                          onChange={(times) => editRow(i, { times, unread: false })}
-                        />
-                      </div>
-                      <div className="mt-2 pl-6">
-                        <Small
-                          label="Instructions"
-                          tag={r.tags.instructions}
-                          value={r.instructions}
-                          onChange={(v) => editRow(i, { instructions: v })}
-                        />
-                      </div>
-                      {changes.length > 0 && (
-                        <div className="mt-3 border-l-4 border-slate-900 bg-slate-50 px-3 py-2 pl-3 text-sm sm:ml-6">
-                          <p className="label-caption mb-1">What MedCycle checked</p>
-                          <ul className="space-y-0.5">
-                            {changes.map(([k, t]) => (
-                              <li key={k}>
-                                <span className="font-mono text-xs uppercase text-slate-500">{FIELD_LABEL[k]}:</span>{" "}
-                                {t.why}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                      {r.selected && r.analysis && r.analysis.checks.length > 0 && (
-                        <div className="mt-3 pl-6">
-                          <WarningList
-                            warnings={r.analysis.checks.map((c) => ({
-                              level: c.level,
-                              title:
-                                c.level === "danger" ? "Check this" : c.level === "caution" ? "Double-check" : "Note",
-                              detail: c.text,
-                            }))}
-                          />
-                        </div>
-                      )}
-                      {warnings.length > 0 && (
-                        <div className="mt-3 pl-6">
-                          <WarningList warnings={warnings} />
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-              {data.advice && <Notice tone="slate">Doctor&apos;s advice: {data.advice}</Notice>}
-              {data.unreadable && <Notice tone="amber">Could not read clearly: {data.unreadable}</Notice>}
-              {unreadCount > 0 && (
-                <Notice tone="red">
-                  {unreadCount} medicine{unreadCount === 1 ? "" : "s"} still need their dose times checked. Saving is
-                  blocked until you confirm them, so no medicine gets wrong or missing reminders.
-                </Notice>
-              )}
-              <Button onClick={save} className="w-full" disabled={!selectedCount || unreadCount > 0}>
-                Save and schedule {selectedCount} medicine{selectedCount === 1 ? "" : "s"}
-              </Button>
-            </>
-          )}
-        </div>
+        <p className="mt-4 flex items-center justify-center gap-2 text-center font-semibold text-slate-800">
+          <Loader2 size={18} className="animate-spin text-teal-700" aria-hidden />
+          <span>{item.stage || "Reading prescription"}{item.stageProgress !== undefined ? ` · ${item.stageProgress}%` : ""}</span>
+        </p>
+        <p className="mt-1 text-center text-sm text-slate-500">The moving line shows the photo currently being processed; it does not confirm that the reading is correct.</p>
       </div>
     </section>
   );
-}
 
-/** Dose times for one medicine: edit, remove or add; empty means "as needed". */
-function TimesEditor({ times, onChange, tag }: { times: string[]; onChange: (t: string[]) => void; tag?: Tag }) {
-  return (
-    <div>
-      <span className="flex items-center gap-1.5 text-xs text-slate-500">
-        Dose times <FieldTag tag={tag} />
-      </span>
-      <div className="mt-1 flex flex-wrap items-center gap-2">
-        {times.length === 0 && (
-          <span className="font-mono text-xs uppercase tracking-wide text-slate-600">As needed · no reminders</span>
-        )}
-        {times.map((t, k) => (
-          <span key={k} className="inline-flex items-center border border-slate-900">
-            <input
-              type="time"
-              value={t}
-              onChange={(e) => onChange(times.map((x, j) => (j === k ? e.target.value : x)))}
-              aria-label={`Dose time ${k + 1}`}
-              className="bg-transparent px-2 py-1 font-mono text-sm focus:outline-none"
-            />
-            <button
-              onClick={() => onChange(times.filter((_, j) => j !== k))}
-              aria-label={`Remove ${t}`}
-              className="px-1.5 text-slate-500 hover:text-slate-900"
-            >
-              <X size={13} />
-            </button>
-          </span>
-        ))}
-        <button
-          onClick={() => onChange([...times, "12:00"])}
-          className="inline-flex items-center gap-1 border border-dashed border-slate-500 px-2 py-1 font-mono text-xs uppercase tracking-wide text-slate-600 hover:border-slate-900 hover:text-slate-900"
-        >
-          <Plus size={12} /> Time
-        </button>
+  const updateRows = (next: Row[]) => onChange({ rows: next });
+  function editRow(index: number, key: "name" | "strength" | "form" | "dosage" | "frequency" | "durationAsWritten" | "instructions", value: string) {
+    const field = ({ name: "medicineName", strength: "strength", form: "form", dosage: "dosage", frequency: "frequency", durationAsWritten: "duration", instructions: "foodInstructions" } as const)[key];
+    const identityChanged = key === "name" || key === "strength" || key === "form";
+    const rowsNext = rows.map((row, rowIndex) => rowIndex === index ? {
+      ...row,
+      [key]: value,
+      ...(key === "durationAsWritten" ? { durationDays: durationDaysFromWritten(value) } : {}),
+      fieldStatus: { ...row.fieldStatus, [field]: userEnteredFieldStatus(value), ...(key === "strength" || key === "form" ? { medicineName: "uncertain" as const } : {}) },
+      ...(identityChanged ? { databaseMatch: { status: "ambiguous" as const, reason: "Medicine name or strength changed after matching; no updated catalogue match has been selected." } } : {}),
+    } : row);
+    updateRows(rowsNext);
+    if (identityChanged && item.databaseMatches?.[index]) {
+      const databaseMatches = item.databaseMatches.map((match, matchIndex) => matchIndex === index
+        ? { medicineName: rowsNext[index].name, status: "ambiguous" as const, reason: "User changed the medicine identity, strength, or form; recheck before relying on the previous match." }
+        : match);
+      onChange({ databaseMatches });
+    }
+  }
+
+  function correctedData(): PrescriptionData | undefined {
+    if (!data) return undefined;
+    const missing = (value?: string) => !value?.trim() || /^(unknown|unreadable|n\/a)$/i.test(value.trim());
+    return {
+      ...data,
+      medicines: rows.map((row) => ({
+        ...toItem(row),
+        name: row.name.trim(), nameAsWritten: row.name.trim(),
+        normalizedName: row.fieldStatus?.medicineName === "database-match" ? row.normalizedName : row.name.trim(),
+        strength: row.strength?.trim() || undefined, strengthAsWritten: row.strength?.trim() || undefined,
+        dosage: row.dosage?.trim() || undefined, dosageAsWritten: row.dosage?.trim() || undefined,
+        frequency: row.frequency?.trim() || undefined, frequencyAsWritten: row.frequency?.trim() || undefined,
+        durationAsWritten: row.durationAsWritten?.trim() || undefined,
+        durationDays: durationDaysFromWritten(row.durationAsWritten),
+        foodInstructionsAsWritten: row.instructions?.trim() || undefined,
+        instructions: row.instructions?.trim() || undefined,
+        unreadableFields: [
+          missing(row.name) && "name", missing(row.strength) && "strength", missing(row.dosage) && "dosage",
+          missing(row.frequency) && "frequency", missing(row.durationAsWritten) && "duration",
+        ].filter((field): field is string => Boolean(field)),
+      })),
+    };
+  }
+
+  async function savePrescription() {
+    const corrected = correctedData();
+    if (!canSavePrescriptionRecord(corrected)) return;
+    setSaveBusy(true);
+    setSaveError("");
+    try {
+      const rxId = item.existingRecordId ?? uid();
+      const fileKey = item.existingFileKey ?? `rx-${uid()}`;
+      if (!item.existingFileKey) await saveFile(fileKey, item.photo);
+      const userCorrected = rows.some((row) => Object.values(row.fieldStatus ?? {}).includes("user-entered"));
+      const source: PrescriptionPipelineEvidence["extractionSource"] = userCorrected
+        ? "user-corrected" : item.provider === "openai" ? "openai" : item.externalAiUsed ? "gemini" : "local-ocr";
+      const pipeline: PrescriptionPipelineEvidence = {
+        ocrTranscription: item.ocr?.text ?? "",
+        aiTranscription: item.aiTranscription,
+        aiProvider: item.provider,
+        aiModel: item.model,
+        extractionSource: source,
+        externalAiUsed: Boolean(item.externalAiUsed),
+        externalAiAttempted: Boolean(item.externalAiAttempted),
+        conflictingFields: item.conflictingFields ?? [],
+        databaseMatches: item.databaseMatches ?? [],
+      };
+      const existing = records.find((record) => record.id === rxId);
+      const record: HealthRecord = {
+        ...existing,
+        id: rxId,
+        title: `Prescription${corrected.doctorName ? ` · ${corrected.doctorName}` : ""}`,
+        type: "prescription",
+        issuer: corrected.clinic || corrected.doctorName,
+        issueDate: corrected.date || undefined,
+        fileKey,
+        fileName: "prescription-original" + (item.photo.type === "image/png" ? ".png" : item.photo.type === "image/webp" ? ".webp" : ".jpg"),
+        mime: item.photo.type || "image/jpeg",
+        extracted: corrected,
+        prescriptionPipeline: pipeline,
+        notes: corrected.diagnosis,
+        createdAt: existing?.createdAt ?? Date.now(),
+      };
+      setRecords((previous) => previous.some((current) => current.id === rxId)
+        ? previous.map((current) => current.id === rxId ? record : current)
+        : [record, ...previous]);
+      onChange({ saved: true, existingRecordId: rxId, existingFileKey: fileKey, data: corrected, stage: "Prescription saved" });
+      onSaved("Prescription saved. No medicine tracking or reminders were created.");
+    } catch (error) {
+      setSaveError((error as Error).message || "Could not save the prescription.");
+    } finally {
+      setSaveBusy(false);
+    }
+  }
+
+  function parseReminderTimes(value: string): string[] | undefined {
+    if (!value.trim()) return [];
+    const parsed = value.split(",").map((time) => time.trim());
+    if (parsed.some((time) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) return undefined;
+    return [...new Set(parsed)];
+  }
+
+  function createSchedule() {
+    const corrected = correctedData();
+    if (!corrected || !item.existingRecordId) {
+      setSaveError("Save the prescription record first. Tracking is a separate action.");
+      return;
+    }
+    if (!canCreatePatientSchedule({ medicines: corrected.medicines, startDate: item.scheduleStartDate, confirmed: Boolean(item.scheduleConfirmed) })) {
+      setSaveError("Confirm the written medicine details and choose the date tracking should start.");
+      return;
+    }
+    const reminderTimes = rows.map((row) => parseReminderTimes(row.reminderTimeText ?? ""));
+    if (reminderTimes.some((times) => times === undefined)) {
+      setSaveError("Reminder times must be written explicitly as HH:MM, separated by commas. Leave blank for no reminders.");
+      return;
+    }
+    const created = medicinesFromPatientConfirmedPrescription(corrected, item.existingRecordId!, item.scheduleStartDate!, reminderTimes as string[][]);
+    setMedicines((previous) => [...created, ...previous]);
+    onChange({ stage: "Medication tracking created", scheduleCreated: true });
+    setSaveError("");
+    onSaved(created.some((medicine) => medicine.times.length)
+      ? "Tracking created with only the reminder times you entered."
+      : "Tracking created without clock reminders.");
+  }
+
+  const matches = item.databaseMatches ?? [];
+  const needsGemini = requiresVisionFallback(rows.map((row) => ({
+    ...toItem(row), name: row.name, nameAsWritten: row.name,
+    strength: row.strength, strengthAsWritten: row.strength,
+    dosage: row.dosage, dosageAsWritten: row.dosage,
+    frequency: row.frequency, frequencyAsWritten: row.frequency,
+  })), matches);
+  const existingTracking = item.existingRecordId ? records.some((record) => record.id === item.existingRecordId) : false;
+  const scheduleReady = item.saved && !item.scheduleCreated && canCreatePatientSchedule({
+    medicines: rows.map((row) => ({ ...toItem(row), name: row.name, nameAsWritten: row.name, dosage: row.dosage, dosageAsWritten: row.dosage, frequency: row.frequency, frequencyAsWritten: row.frequency })),
+    startDate: item.scheduleStartDate,
+    confirmed: Boolean(item.scheduleConfirmed),
+  });
+
+  if (item.status === "failed") return <section className="border-2 border-slate-900 bg-white p-4">
+    <div className="grid gap-4 lg:grid-cols-2">
+      {/* eslint-disable-next-line @next/next/no-img-element -- local object URL preview, kept original and unoptimized */}
+      <img src={item.preview} alt="Original prescription photo" className="max-h-[32rem] w-full object-contain ring-1 ring-slate-300" />
+      <div className="space-y-3"><Notice tone="red">{item.error}</Notice>
+        {["image/jpeg", "image/png", "image/webp"].includes(item.photo.type) && <div className="space-y-2 border border-amber-500 bg-amber-50 p-3">
+          <p className="text-sm">Local OCR could not finish. You can keep this photo on device and retry OCR, or give separate consent for AI vision.</p>
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={Boolean(item.geminiConsent)} onChange={(event) => onChange({ geminiConsent: event.target.checked, error: undefined })} className="mt-1" /><span>I agree to send this photo to the configured AI provider (Gemini or OpenAI). This permission applies to this photo only.</span></label>
+          <p role="status" className="text-xs text-slate-600">{item.geminiConsent ? "Consent is enabled for this photo. The image is sent only if you press Retry with AI vision." : "AI consent has not been given; no prescription image has been sent."}</p>
+          <Button variant="secondary" disabled={!item.geminiConsent || busy} onClick={onGeminiFallback}>Retry with AI vision</Button>
+        </div>}
+        <Button variant="secondary" onClick={onRemove}>Discard photo</Button>
       </div>
     </div>
-  );
+  </section>;
+
+  return <section className="border-2 border-slate-900 bg-white">
+    <header className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-slate-900 px-4 py-2">
+      <p className="font-mono text-xs uppercase tracking-wide text-slate-600">Prescription · {item.stage || "transcription ready"}</p>
+      <Button size="sm" variant="ghost" onClick={onRemove} aria-label="Discard this prescription"><X size={14} /> Discard</Button>
+    </header>
+    <div className="grid gap-5 p-4 lg:grid-cols-5">
+      <div className="space-y-3 lg:col-span-2">
+        {/* eslint-disable-next-line @next/next/no-img-element -- local object URL preview, kept original and unoptimized */}
+        <img src={item.preview} alt="Original prescription photo" className="max-h-[34rem] w-full object-contain ring-1 ring-slate-300" />
+        <details className="border border-slate-300 p-2">
+          <summary className="cursor-pointer text-sm font-medium">Zoom original handwriting</summary>
+          <div className="mt-2 max-h-[70vh] overflow-auto">
+            {/* eslint-disable-next-line @next/next/no-img-element -- zoom uses the unmodified local original */}
+            <img src={item.preview} alt="Zoomable original prescription" className="max-w-none w-[180%]" />
+          </div>
+        </details>
+      </div>
+      <div className="space-y-4 lg:col-span-3">
+        <Notice tone="amber">Transcribed information can be wrong. Compare it with your prescription or medicine packaging. Blank fields stay unknown; MedCycle does not fill in missing instructions.</Notice>
+        {item.ocrConflict && <Notice tone="red">OCR / AI disagreement: {item.ocrConflict}</Notice>}
+        {item.error && <Notice tone="red">{item.error}</Notice>}
+        {item.ocr && <details className="border border-slate-300 p-3" open={!item.externalAiUsed}><summary className="cursor-pointer text-sm font-medium">Local Tesseract transcription</summary><p className="mt-2 whitespace-pre-wrap text-sm">{item.ocr.text || "No text was detected locally."}</p><p className="mt-1 text-xs text-slate-500">Tesseract engine score: {Math.round(item.ocr.meanEngineScore)}; this is not calibrated confidence.</p></details>}
+        {item.externalAiUsed && <p className="text-xs text-slate-600">External vision processed this photo{item.provider ? ` using ${item.provider}` : ""}{item.model ? ` (${item.model})` : ""}. This reading is not professionally verified.</p>}
+        {item.externalAiAttempted && !item.externalAiUsed && <p className="text-xs text-amber-800">The external vision request failed before a result was returned. Check the error before retrying.</p>}
+        {item.aiTranscription && <details className="border border-slate-300 p-3" open><summary className="cursor-pointer text-sm font-medium">{item.provider === "openai" ? "OpenAI" : "Gemini"} transcription</summary><p className="mt-2 whitespace-pre-wrap text-sm">{item.aiTranscription}</p><p className="mt-1 text-xs text-slate-500">AI transcription is not verified.</p></details>}
+        {needsGemini && !item.visionComplete && <div className="space-y-2 border border-amber-500 bg-amber-50 p-3">
+          <p className="text-sm">The local text did not produce one exact, compatible catalogue match, or some instructions are missing. You can continue with local text, correct it yourself, or request vision analysis.</p>
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={Boolean(item.geminiConsent)} onChange={(event) => onChange({ geminiConsent: event.target.checked, error: undefined })} className="mt-1" /><span>I agree to send this photo to the configured AI provider (Gemini or OpenAI) for transcription. This permission applies to this photo only.</span></label>
+          <p role="status" className="text-xs text-slate-600">{item.geminiConsent ? "Consent is enabled for this photo. The image is sent only if you press Retry with AI vision." : "AI consent has not been given; no prescription image has been sent."}</p>
+          <Button variant="secondary" disabled={!item.geminiConsent || busy || saveBusy} onClick={onGeminiFallback}>Retry with AI vision</Button>
+        </div>}
+        <div className="space-y-3">
+          {rows.map((row, index) => <article key={index} className="border border-slate-300 p-3">
+            <div className="mb-2 flex items-center justify-between"><h3 className="font-serif text-lg font-semibold">Medicine line {index + 1}</h3><Badge tone={row.databaseMatch?.status === "reliable" ? "green" : "amber"}>{row.databaseMatch?.status === "reliable" ? "Exact catalogue match" : "Identity needs confirmation"}</Badge></div>
+            <p className="mb-3 font-mono text-xs text-slate-600">Original line: “{row.raw || "not read"}”</p>
+            {row.databaseMatch && <div className="mb-2 text-xs text-slate-600"><p>{row.databaseMatch.candidate ? `Exact catalogue match: ${row.databaseMatch.candidate}. ` : ""}{row.databaseMatch.reason}</p>{row.databaseMatch.candidates?.length ? <p className="mt-1">Possible matches (not selected): {row.databaseMatch.candidates.join(", ")}</p> : null}</div>}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <ReviewField label="Medicine name as written" value={row.name} status={row.fieldStatus?.medicineName} onChange={(value) => editRow(index, "name", value)} />
+              <ReviewField label="Strength as written" value={row.strength} status={row.fieldStatus?.strength} onChange={(value) => editRow(index, "strength", value)} />
+              <ReviewField label="Dosage form as written" value={row.form} status={row.fieldStatus?.form} onChange={(value) => editRow(index, "form", value)} />
+              <ReviewField label="Dose per administration" value={row.dosage} status={row.fieldStatus?.dosage} onChange={(value) => editRow(index, "dosage", value)} />
+              <ReviewField label="Frequency as written" value={row.frequency} status={row.fieldStatus?.frequency} onChange={(value) => editRow(index, "frequency", value)} />
+              <ReviewField label="Duration as written (enter “Not specified” if confirmed absent)" value={row.durationAsWritten} status={row.fieldStatus?.duration} onChange={(value) => editRow(index, "durationAsWritten", value)} />
+              <ReviewField label="Food / other instructions" value={row.instructions} status={row.fieldStatus?.foodInstructions} onChange={(value) => editRow(index, "instructions", value)} />
+            </div>
+            <label className="mt-3 block text-xs text-slate-600">Explicit reminder times (optional; leave blank for no reminders)<Input className="mt-1" placeholder="08:00, 20:00" value={row.reminderTimeText ?? ""} onChange={(event) => updateRows(rows.map((current, rowIndex) => rowIndex === index ? { ...current, reminderTimeText: event.target.value } : current))} /></label>
+            {row.unreadableFields?.length ? <p className="mt-2 text-sm text-amber-800">Not read or unclear: {row.unreadableFields.join(", ")}{row.uncertaintyReason ? ` · ${row.uncertaintyReason}` : ""}</p> : null}
+            {row.fieldConfidence && <p className="mt-2 text-xs text-slate-500">Model self-assessment (not calibrated): {Object.entries(row.fieldConfidence).map(([key, value]) => `${key}: ${value}`).join(" · ")}</p>}
+          </article>)}
+          <Button variant="secondary" onClick={() => updateRows([...rows, { name: "", selected: true, times: [], unread: true, fieldStatus: { medicineName: "unreadable" } }])}>Add medicine line</Button>
+        </div>
+        {item.saved && <Notice tone="teal">Prescription record saved. Creating medicine tracking remains a separate step.</Notice>}
+        {saveError && <p role="alert" className="text-sm text-red-800">{saveError}</p>}
+        <div className="flex flex-wrap gap-2"><Button onClick={savePrescription} disabled={saveBusy}>{saveBusy ? "Saving…" : item.saved ? "Save corrections" : "Save prescription"}</Button></div>
+        {!item.scheduleCreated && <div className="space-y-3 border-t border-slate-300 pt-3">
+          <h3 className="font-semibold">Optional medication tracking</h3>
+          <p className="text-sm text-slate-600">Saving the prescription does not create a schedule. Review the name, dose, frequency and duration first. No clock times are inferred.</p>
+          <label className="block text-sm">Start date<Input type="date" value={item.scheduleStartDate ?? ""} onChange={(event) => onChange({ scheduleStartDate: event.target.value })} /></label>
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={Boolean(item.scheduleConfirmed)} onChange={(event) => onChange({ scheduleConfirmed: event.target.checked })} className="mt-1" /><span>I checked each medicine name, dose, frequency and duration against my prescription or packaging. This is my confirmation, not professional verification.</span></label>
+          {!scheduleReady && <p className="text-xs text-slate-500">Save the prescription first, enter or confirm all required fields, choose a start date, and check the confirmation box to enable tracking.</p>}
+          <Button variant="secondary" onClick={createSchedule} disabled={!scheduleReady || existingTracking}>Create medication tracking (separate from save)</Button>
+        </div>}
+      </div>
+    </div>
+  </section>;
+}
+function ReviewField({ label, value, status, onChange }: { label: string; value?: string; status?: string; onChange: (value: string) => void }) {
+  const userEntered = status === "user-entered";
+  const unreadable = status === "unreadable" || status === "uncertain";
+  const absent = status === "not-present";
+  return <label className={`block border-l-4 p-2 ${userEntered ? "border-blue-700 bg-blue-50" : unreadable ? "border-red-700 bg-red-50" : absent ? "border-slate-400 bg-slate-100" : "border-amber-500 bg-amber-50"}`}>
+    <span className="flex justify-between gap-2 text-xs font-medium"><span>{label}</span><span>{(status ?? "not-assessed").replaceAll("-", " ")}</span></span>
+    <Input value={value ?? ""} onChange={(e) => onChange(e.target.value)} className="mt-1" />
+  </label>;
 }
 
 /** Every saved prescription as a course: progress per medicine and doses taken so far. */
@@ -777,10 +652,10 @@ function Courses() {
               <article key={r.id} className="border-2 border-slate-900 bg-white">
                 <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-900 px-4 py-2">
                   <p className="font-mono text-xs uppercase tracking-wide text-slate-600">
-                    Rx · {formatDate(r.issueDate)}
-                    {r.issuer && ` · ${r.issuer}`}
+                    Rx Â· {r.issueDate ? formatDate(r.issueDate) : "date not read"}
+                    {r.issuer && ` Â· ${r.issuer}`}
                   </p>
-                  {meds.length > 0 && (running ? <Badge tone="green">In progress</Badge> : <Badge>Completed</Badge>)}
+                  <Badge tone={meds.length ? "green" : "amber"}>{meds.length ? running ? "Tracking active" : "Tracking ended" : "Saved · no tracking"}</Badge>
                 </header>
                 <div className="px-4 py-3">
                   <p className="font-serif text-xl font-semibold">{r.notes || r.title}</p>
@@ -797,9 +672,9 @@ function Courses() {
                               {med.strength && <span className="font-normal text-slate-500">{med.strength}</span>}
                             </p>
                             <p className="font-mono text-xs uppercase tracking-wide text-slate-600">
-                              {med.times.length ? med.times.map(formatTime).join(" · ") : "As needed"}
-                              {totalDays ? ` · day ${day} of ${totalDays}` : ""}
-                              {med.status !== "active" && " · ended"}
+                              {med.times.length ? med.times.map(formatTime).join(" Â· ") : med.frequency ? `${med.frequency} Â· no clock reminders` : "No clock reminders"}
+                              {totalDays ? ` Â· day ${day} of ${totalDays}` : ""}
+                              {med.status !== "active" && " Â· ended"}
                             </p>
                           </div>
                           {med.times.length > 0 && (
@@ -822,7 +697,10 @@ function Courses() {
                       ))}
                     </ul>
                   ) : r.extracted?.medicines.length ? (
-                    <p className="mt-1 text-sm text-slate-600">{r.extracted.medicines.map((m) => m.name).join(", ")}</p>
+                    <div className="mt-2 space-y-2 text-sm text-slate-600">
+                      <p>{r.extracted.medicines.map((m) => m.nameAsWritten || m.name || "Unreadable medicine name").join(", ")}</p>
+                      {!meds.length && <p className="text-amber-800">The prescription record is saved. No medicine tracking or reminders were created.</p>}
+                    </div>
                   ) : null}
                   <div className="mt-3 flex flex-wrap gap-2">
                     <Link
@@ -844,121 +722,5 @@ function Courses() {
         </div>
       )}
     </section>
-  );
-}
-
-const FIT_STYLE: Record<Fit["verdict"], { mark: string; label: string; cls: string }> = {
-  treats: { mark: "✓", label: "Treats", cls: "border-teal-700 text-teal-800" },
-  supports: { mark: "+", label: "Supports treatment", cls: "border-slate-500 text-slate-700" },
-  unclear: { mark: "?", label: "Can't tell", cls: "border-amber-600 text-amber-800" },
-  unusual: { mark: "!", label: "Unusual for", cls: "border-red-700 text-red-800" },
-};
-
-/** How this medicine relates to the written diagnosis. Advice, not a verdict on the doctor. */
-function FitLine({ fit, diagnosis }: { fit: Fit; diagnosis?: string }) {
-  const f = FIT_STYLE[fit.verdict];
-  return (
-    <p className={cn("border-l-2 pl-2 text-sm", f.cls)}>
-      <span className="font-mono text-xs font-semibold uppercase tracking-wide">
-        {f.mark} {f.label}
-        {fit.verdict === "treats" || fit.verdict === "unusual" ? ` ${diagnosis?.toLowerCase() ?? "the diagnosis"}` : ""}
-      </span>
-      <span className="text-slate-700"> · {fit.reason}</span>
-      {fit.verdict === "unusual" && (
-        <span className="block text-xs text-slate-600">
-          Doctors sometimes prescribe for another condition. Ask your doctor or pharmacist why this was given.
-        </span>
-      )}
-    </p>
-  );
-}
-
-type Tag = { status: FieldStatus | "you"; why?: string };
-
-const FIELD_LABEL: Record<FieldKey, string> = {
-  name: "Medicine",
-  strength: "Strength",
-  times: "Dose times",
-  units: "Per dose",
-  durationDays: "Days",
-  instructions: "Instructions",
-};
-
-const TAG_STYLE: Record<Tag["status"], { label: string; cls: string }> = {
-  confirmed: { label: "✓ read", cls: "text-teal-700" },
-  corrected: { label: "✎ corrected", cls: "text-slate-900 font-semibold" },
-  database: { label: "◆ database", cls: "text-slate-900" },
-  ai: { label: "? AI guess", cls: "text-amber-700" },
-  missing: { label: "✗ not read", cls: "text-red-700" },
-  you: { label: "you", cls: "text-slate-500" },
-};
-
-/** Where a value came from: read and confirmed by MedCycle's rules, corrected, from the database, an AI guess, or missing. */
-function FieldTag({ tag }: { tag?: Tag }) {
-  if (!tag) return null;
-  const t = TAG_STYLE[tag.status];
-  return (
-    <span title={tag.why} className={cn("font-mono text-[10px] uppercase tracking-wide", t.cls)}>
-      {t.label}
-    </span>
-  );
-}
-
-function Small({
-  label,
-  value,
-  onChange,
-  type = "text",
-  tag,
-}: {
-  label: string;
-  value?: string;
-  onChange: (v: string) => void;
-  type?: string;
-  tag?: Tag;
-}) {
-  return (
-    <label className="block">
-      <span className="flex items-center gap-1.5 text-xs text-slate-500">
-        {label} <FieldTag tag={tag} />
-      </span>
-      <Input type={type} value={value ?? ""} onChange={(e) => onChange(e.target.value)} className="py-1.5" />
-    </label>
-  );
-}
-
-/** "Photograph the strip": reads the printed name, strength and ingredients when the handwriting can't be matched. */
-function StripReader({ onRead }: { onRead: (d: PackData) => void }) {
-  const [state, setState] = useState<"idle" | "reading" | "failed">("idle");
-  return (
-    <label className="inline-flex cursor-pointer items-center gap-1.5 border border-slate-900 px-2 py-1 text-xs font-medium hover:bg-slate-100">
-      {state === "reading" ? <Loader2 size={13} className="animate-spin" /> : <Camera size={13} />}
-      {state === "reading"
-        ? "Reading the strip…"
-        : state === "failed"
-          ? "Couldn't read it. Try a sharper photo"
-          : "Have the medicine? Photograph the strip"}
-      <input
-        type="file"
-        accept="image/*"
-        capture="environment"
-        className="sr-only"
-        disabled={state === "reading"}
-        onChange={async (e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          if (!file) return;
-          setState("reading");
-          try {
-            const d = await readPack(file);
-            if (!d.name && !d.ingredients?.length) throw new Error("nothing read");
-            onRead(d);
-            setState("idle");
-          } catch {
-            setState("failed");
-          }
-        }}
-      />
-    </label>
   );
 }

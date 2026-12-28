@@ -14,8 +14,8 @@ import { cn } from "@/lib/utils";
 type Variant = "primary" | "secondary" | "danger" | "ghost";
 
 const VARIANTS: Record<Variant, string> = {
-  primary: "bg-slate-900 text-white hover:bg-slate-700 disabled:opacity-40",
-  secondary: "bg-white text-slate-900 ring-1 ring-slate-900 hover:bg-slate-100 disabled:opacity-40",
+  primary: "bg-[#B7E4C7] text-[#1B4332] hover:bg-[#a5d9b7] disabled:opacity-40",
+  secondary: "bg-white text-slate-900 ring-1 ring-slate-200 hover:bg-slate-100 disabled:opacity-40",
   danger: "bg-emergency disabled:opacity-40",
   ghost: "text-slate-700 hover:bg-slate-100 disabled:opacity-40",
 };
@@ -30,7 +30,7 @@ export function Button({
     <button
       {...props}
       className={cn(
-        "inline-flex select-none items-center justify-center gap-2 rounded-sm font-medium transition-colors disabled:cursor-not-allowed",
+        "inline-flex select-none items-center justify-center gap-2 rounded-full font-semibold transition-all hover:-translate-y-px disabled:cursor-not-allowed",
         size === "sm" && "min-h-9 px-3 py-1.5 text-sm",
         size === "md" && "min-h-11 px-4 py-2.5 text-sm",
         size === "lg" && "min-h-14 px-6 py-3 text-base",
@@ -50,7 +50,7 @@ export function LinkButton({
     <a
       {...props}
       className={cn(
-        "inline-flex min-h-11 items-center justify-center gap-2 rounded-sm px-4 py-2.5 text-sm font-medium",
+        "inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold",
         VARIANTS[variant],
         className,
       )}
@@ -59,7 +59,7 @@ export function LinkButton({
 }
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cn("rounded-sm bg-white p-4 ring-1 ring-slate-300 sm:p-5", className)}>{children}</div>;
+  return <div className={cn("soft-card bg-white p-4 sm:p-5", className)}>{children}</div>;
 }
 
 export function PageHeader({
@@ -77,7 +77,7 @@ export function PageHeader({
   art?: string;
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-3 border-b border-slate-900 pb-4">
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-3 pb-1">
       <div>
         {eyebrow && <p className="label-caption mb-1">{eyebrow}</p>}
         <h1 className="text-3xl text-slate-900 sm:text-4xl">{title}</h1>
@@ -99,7 +99,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 }
 
 const inputClass =
-  "w-full min-h-11 rounded-sm border border-slate-400 bg-white px-3 py-2 text-base text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none sm:text-sm";
+  "w-full min-h-11 rounded-xl border border-slate-200 bg-white px-3 py-2 text-base text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none sm:text-sm";
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={cn(inputClass, props.className)} />;
@@ -125,7 +125,7 @@ export function Badge({ tone = "slate", children }: { tone?: keyof typeof BADGE;
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide ring-1",
+        "inline-flex items-center gap-1 rounded-full bg-white/70 px-2.5 py-1 text-[11px] font-semibold ring-1",
         BADGE[tone],
       )}
     >

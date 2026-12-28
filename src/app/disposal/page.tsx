@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { CATEGORIES, FORMS } from "@/components/MedicineForm";
 import { Badge, Button, Card, Field, PageHeader, Select } from "@/components/ui";
-import { guidanceFor, LAST_RESORT, type CollectionPoint } from "@/lib/disposal";
+import { guidanceFor, LAST_RESORT, DISPOSAL_SOURCES, type CollectionPoint } from "@/lib/disposal";
 import { FALLBACK, useLocation } from "@/lib/location";
 import { useHydrated, useStore } from "@/lib/store";
 import type { BoxState, MedCategory, MedForm } from "@/lib/types";
@@ -72,7 +72,8 @@ function useBoxes() {
 
 function Disposal() {
   const params = useSearchParams();
-  const [tab, setTab] = useState<Tab>(params.get("tab") === "return" ? "return" : "guide");
+  const initialTab = params.get("tab");
+  const [tab, setTab] = useState<Tab>(initialTab === "return" || initialTab === "points" || initialTab === "boxes" || initialTab === "impact" ? initialTab : "guide");
   const [preselect, setPreselect] = useState<string[]>(() => (params.get("med") ? [params.get("med")!] : []));
   const { boxes, refresh } = useBoxes();
 
@@ -102,6 +103,7 @@ function Disposal() {
         title="Dispose & return"
         subtitle="Return medicines safely so they don't end up in water, soil or open burning."
       />
+      <p className="mb-4 text-xs text-slate-600">Guidance sources: {DISPOSAL_SOURCES.map((source, index) => <span key={source.url}>{index > 0 && " · "}<a className="underline" href={source.url} target="_blank" rel="noreferrer">{source.label}</a></span>)}</p>
       <div className="mb-5 flex gap-1 overflow-x-auto rounded-sm bg-slate-100 p-1">
         {TABS.map((t) => (
           <button

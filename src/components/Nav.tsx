@@ -8,7 +8,7 @@ import {
   FlaskConical,
   Home,
   Hospital,
-  LayoutGrid,
+  MapPin,
   Pill,
   Recycle,
   ScrollText,
@@ -110,14 +110,15 @@ export function Sidebar() {
   );
 }
 
-/** Mobile top bar: brand and settings. */
+/** Shared top bar: brand, service index and accessibility settings. */
 export function TopBar() {
   return (
-    <header className="sticky top-0 z-[800] flex items-center justify-between border-b border-slate-900 bg-slate-50 px-4 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:hidden">
+    <header className="sticky top-0 z-[800] flex items-center justify-between border-b border-slate-200/70 bg-slate-50/95 px-4 py-3 backdrop-blur sm:px-6 lg:px-10">
       <Link href="/">
         <Wordmark small />
       </Link>
       <div className="flex items-center gap-1">
+        <Link href="/more" className="rounded-full px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-white">Services</Link>
         <Link
           href="/settings"
           className="flex h-10 w-10 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100"
@@ -147,8 +148,8 @@ function BottomItem({
       href={href}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "flex min-h-14 flex-col items-center justify-center gap-1 border-t-2 font-mono text-[10px] uppercase tracking-wide",
-        active ? "border-slate-900 text-slate-900" : "border-transparent text-slate-500",
+        "relative flex min-h-14 flex-col items-center justify-center gap-1 rounded-full px-2 text-[11px] font-semibold transition-all",
+        active ? "bg-[#E6F4EA] text-[#1B4332] shadow-sm" : "text-slate-500 hover:bg-white/70 hover:text-slate-900",
       )}
     >
       <Icon size={20} strokeWidth={1.75} aria-hidden />
@@ -161,15 +162,14 @@ export function BottomNav() {
   const pathname = usePathname();
   return (
     <nav
-      aria-label="Quick"
-      className="fixed inset-x-0 bottom-0 z-[900] border-t border-slate-900 bg-slate-50 pb-[env(safe-area-inset-bottom)] md:hidden"
+      aria-label="Primary navigation"
+      className="fixed inset-x-0 bottom-0 z-[900] flex justify-center px-3 pb-[max(env(safe-area-inset-bottom),12px)] pt-2"
     >
-      <div className="grid grid-cols-5">
+      <div className="grid w-full max-w-xl grid-cols-4 gap-1 rounded-full border border-white/80 bg-white/90 p-1.5 shadow-[0_8px_24px_rgba(149,157,165,0.22)] backdrop-blur-md">
         <BottomItem href="/" label="Home" icon={Home} pathname={pathname} />
-        <BottomItem href="/medicines" label="Meds" icon={Pill} pathname={pathname} />
-        <BottomItem href="/assistant" label="Ask AI" icon={Bot} pathname={pathname} />
-        <BottomItem href="/hospitals" label="SOS" icon={Siren} pathname={pathname} />
-        <BottomItem href="/more" label="More" icon={LayoutGrid} pathname={pathname} />
+        <BottomItem href="/prescriptions" label="Scan" icon={ScrollText} pathname={pathname} />
+        <BottomItem href="/disposal?tab=points" label="Drop-Off Map" icon={MapPin} pathname={pathname} />
+        <BottomItem href="/medicines" label="My Med Kit" icon={Pill} pathname={pathname} />
       </div>
     </nav>
   );

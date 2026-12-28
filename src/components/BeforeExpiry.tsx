@@ -110,7 +110,8 @@ function MedCard({
   const blockedByExpiry = plan.uses.filter((u) => expired && !u.afterExpiry.ok);
   const everyday = usable.filter((u) => u.case === "everyday");
   const emergency = usable.filter((u) => u.case === "emergency");
-  const ai = m.research?.status === "done" ? m.research.uses : [];
+  // Legacy model-generated reuse suggestions are intentionally never displayed.
+  const ai: AiUse[] = [];
   const hasAny = usable.length + ai.length > 0;
 
   return (
@@ -194,8 +195,8 @@ function MedCard({
 
           {!hasAny && (plan.researchable.length === 0 || m.research?.status === "done") && (
             <p className="flex flex-wrap items-center gap-x-2 text-sm">
-              <span className="font-medium">No safe home use. Return it.</span>
-              {plan.note && <span className="text-slate-600">{plan.note}</span>}
+              <span className="font-medium">No verified non-medical application is currently available for this formulation.</span>
+              <span className="text-slate-600">Follow local medicine-return guidance. Do not use it on household surfaces, utensils, plants, animals or people.</span>
               <Link
                 href={`/disposal?med=${m.id}`}
                 className="inline-flex items-center gap-1 font-mono text-xs uppercase underline"

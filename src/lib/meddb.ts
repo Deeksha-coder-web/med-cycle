@@ -266,6 +266,16 @@ export function matchMedicine(name: string, strength?: string, form?: string): M
   return first;
 }
 
+/** Returns full database rows whose name contains every normalized query word exactly; no spell correction or prefix matching. */
+export function exactNameCandidates(name: string): MedEntry[] {
+  const db = load();
+  const query = normalizeName(name);
+  if (!query.length) return [];
+  return (db.byFirst.get(query[0]) ?? [])
+    .filter((entry) => query.every((token) => entry.tokens.includes(token)))
+    .map(({ name: entryName, form, composition, pack, maker, discontinued }) => ({ name: entryName, form, composition, pack, maker, discontinued }));
+}
+
 function matchOne(name: string, strength?: string, form?: string): MedMatch {
   const db = load();
   const q = normalizeName(name);

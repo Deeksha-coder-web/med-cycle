@@ -1,123 +1,120 @@
 import { Type, type Schema } from "@google/genai";
-import { errorMessage, generate, getGemini, missingKeyResponse } from "@/lib/gemini";
-import { identifyForeignBrands } from "@/lib/foreignbrands";
-import { analyseItem } from "@/lib/rxanalyse";
-import type { PrescriptionData } from "@/lib/types";
-
-const PRESCRIPTION_SCHEMA: Schema = {
-  type: Type.OBJECT,
-  properties: {
-    doctorName: { type: Type.STRING },
-    clinic: { type: Type.STRING },
-    date: { type: Type.STRING, description: "Prescription date as YYYY-MM-DD if readable" },
-    patientName: { type: Type.STRING },
-    diagnosis: { type: Type.STRING },
-    medicines: {
-      type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          raw: {
-            type: Type.STRING,
-            description:
-              'The whole line for this medicine copied exactly as handwritten, character for character, keeping every abbreviation, number and symbol (e.g. "Ts Aliz (4mg) 1hs", "T. Augmtn 625 1-0-1 x5d p/c"). Do not expand, correct or reorder anything.',
-          },
-          name: { type: Type.STRING, description: "Medicine or brand name as written" },
-          strength: { type: Type.STRING, description: "e.g. 500 mg" },
-          form: { type: Type.STRING, description: "tablet, capsule, syrup, drops, cream, inhaler, injection" },
-          dosage: { type: Type.STRING, description: "Amount per dose, e.g. 1 tablet, 5 ml" },
-          frequency: { type: Type.STRING, description: "As written, e.g. 1-0-1, BD, TDS, SOS" },
-          timesPerDay: { type: Type.INTEGER, description: "0 if only as needed (SOS)" },
-          durationDays: { type: Type.INTEGER },
-          instructions: { type: Type.STRING, description: "e.g. after food, at bedtime" },
-        },
-        required: ["name", "raw"],
-      },
-    },
-    advice: { type: Type.STRING, description: "Other advice written by the doctor" },
-    unreadable: { type: Type.STRING, description: "Anything you could not read confidently" },
-  },
-  required: ["medicines"],
-};
+import { errorMessage, generatePrimary, getGemini, missingKeyResponse } from "@/lib/gemini";
+import { getPrescriptionVisionProvider } from "@/lib/prescriptionAiProvider";
+import { safeParseModelJson } from "@/lib/prescriptionResponse";
+import { matchPackMedicine } from "@/lib/medicineMatching";
+import { pubchemChemicalReference } from "@/lib/pubchem";
+import { normaliseExpiry } from "@/lib/utils";
 
 const PACK_SCHEMA: Schema = {
   type: Type.OBJECT,
   properties: {
-    name: { type: Type.STRING, description: "Brand name printed on the pack" },
+    name: { type: Type.STRING, description: "Brand name printed on the pack, or empty if unclear" },
+    genericName: { type: Type.STRING, description: "Generic name only when visibly printed; otherwise empty" },
     strength: { type: Type.STRING },
-    form: { type: Type.STRING, description: "tablet, capsule, syrup, drops, cream, inhaler, injection" },
+    form: { type: Type.STRING, description: "Dosage form exactly as printed" },
     manufacturer: { type: Type.STRING },
     batch: { type: Type.STRING },
-    expiry: { type: Type.STRING, description: "Expiry exactly as printed, e.g. 08/2027 or EXP AUG 2027" },
-    category: {
-      type: Type.STRING,
-      description: "One of: general, antibiotic, painkiller, chronic, controlled, supplement, other",
-    },
-    ingredients: {
-      type: Type.ARRAY,
-      description: "Active ingredients printed on the pack (composition), generic names in lowercase",
-      items: {
-        type: Type.OBJECT,
-        properties: { name: { type: Type.STRING }, mg: { type: Type.NUMBER, description: "mg per unit" } },
-        required: ["name"],
-      },
-    },
+    manufacturingDate: { type: Type.STRING, description: "Manufacturing date exactly as printed or empty" },
+    expiry: { type: Type.STRING, description: "Expiry exactly as printed, e.g. 08/2027; empty if unclear" },
+    expiryConfidence: { type: Type.STRING, enum: ["high", "medium", "low", "not-assessed"], description: "Visual self-assessment only, not calibrated" },
+    compositionAsPrinted: { type: Type.STRING, description: "Composition panel text verbatim, or empty if unreadable" },
+    transcription: { type: Type.STRING, description: "Other relevant printed text, verbatim, without filling missing words" },
   },
+  required: ["name", "genericName", "strength", "form", "manufacturer", "batch", "manufacturingDate", "expiry", "expiryConfidence", "compositionAsPrinted", "transcription"],
 };
 
-const PROMPTS = {
-  prescription: `Read this medical prescription (it may be handwritten, typical of Indian clinics).
-For every medicine, first copy its whole line exactly as written into "raw" (this is checked by other software, so do not tidy it), then extract dose, frequency and duration.
-In "raw", keep durations exactly as written, including doctors' fractions: "5/7" (5 days), "1/52" (1 week), "1/12" (1 month). Never rewrite them as "5d".
-A number followed by "mo", "m", "wk" or "d" is a duration (1mo = 1 month), not a strength. Expand common shorthand:
-1-0-1 = twice a day (morning & night), 1-1-1 / TDS = three times, QDS = four times, BD = twice, OD / daily = once, HS / nocte = at bedtime, SOS / PRN = only when needed (timesPerDay 0), STAT = one dose straight away (timesPerDay 0), AC = before food, PC = after food, "c" with a bar = with.
-List only medicines. Skip tests, procedures, plans, diagnoses, advice and notes (e.g. "Plan: FESS", "Temp chart", "CBC").
-Do not guess: if a word is unclear, give your best reading and list it in "unreadable".
-If the image is not a prescription, return an empty medicines list and explain in "unreadable".`,
-  pack: `Read this photo of a medicine strip, box or bottle. Extract the details printed on it.
-Report expiry exactly as printed. Read the composition ("Each tablet contains…") into ingredients.
-If the photo is not a medicine pack, return empty fields.`,
-};
+const packPrompt = (ocrText: string) => `Transcribe visible text from this medicine package into the requested JSON fields. This is transcription, not medicine identification.
+Never infer or complete an unreadable brand, ingredient, strength, manufacturer, batch or date. Leave unclear fields empty. Do not identify active ingredients unless their names are explicitly visible in the composition panel; preserve that panel as compositionAsPrinted. Do not infer formulation from the shape of packaging. expiryConfidence is only a visual self-assessment and is not calibrated.
+The following local OCR is a comparison aid, not ground truth. If it conflicts with the image or your reading, leave the affected field empty and explain both readings briefly in transcription:
+<local_ocr>${ocrText.slice(0, 16000)}</local_ocr>
+If the image is not a medicine package, return empty fields.`;
+
+const MODES = new Set(["prescription", "pack"]);
+const MAX_IMAGE_BASE64_LENGTH = 15_000_000;
+const IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 export async function POST(req: Request) {
-  const ai = getGemini();
-  if (!ai) return missingKeyResponse();
-
-  const { mode, image } = (await req.json()) as {
-    mode: "prescription" | "pack";
-    image: string;
-  };
-  const match = /^data:(image\/[\w+.-]+);base64,(.+)$/.exec(image ?? "");
-  if (!match || !(mode in PROMPTS)) {
-    return Response.json({ error: "Send a photo (JPEG or PNG)." }, { status: 400 });
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json({ error: "Send a valid JSON request with a photo." }, { status: 400 });
   }
+  const request = body as { mode?: unknown; image?: unknown; consent?: unknown; ocrText?: unknown };
+  const mode = request?.mode;
+  const image = request?.image;
+  if (typeof mode !== "string" || !MODES.has(mode) || typeof image !== "string")
+    return Response.json({ error: "Choose prescription or pack mode and send a photo." }, { status: 400 });
+  if (mode === "prescription" && request.consent !== true)
+    return Response.json({ error: "Consent is required before sending a prescription image to Google Gemini." }, { status: 400 });
+
+  const match = /^data:(image\/[\w+.-]+);base64,([A-Za-z0-9+/]+={0,2})$/.exec(image);
+  if (!match || !IMAGE_MIME_TYPES.has(match[1]) || match[2].length > MAX_IMAGE_BASE64_LENGTH)
+    return Response.json({ error: "Send a JPEG, PNG or WebP photo smaller than 11 MB." }, { status: 400 });
 
   try {
-    const res = await generate(
-      ai,
-      {
-        contents: [
-          {
-            role: "user",
-            parts: [{ inlineData: { mimeType: match[1], data: match[2] } }, { text: PROMPTS[mode] }],
-          },
-        ],
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: mode === "prescription" ? PRESCRIPTION_SCHEMA : PACK_SCHEMA,
-          temperature: 0, // as repeatable as possible: same photo, same reading
-        },
-      },
-      mode === "pack" ? 10_000 : 25_000, // printed packs are quick to read; handwriting needs longer
-    );
-    const data = JSON.parse(res.text ?? "{}");
-    if (mode !== "prescription") return Response.json({ data });
-    // MedCycle's own checking step: rules + medicine database, per medicine.
-    const analysis = ((data as PrescriptionData).medicines ?? []).map(analyseItem);
-    const written = ((data as PrescriptionData).medicines ?? []).map((m) => m.name ?? "");
-    await identifyForeignBrands(ai, analysis, written); // brands sold outside India
-    return Response.json({ data, analysis, model: res.modelVersion });
-  } catch (err) {
-    return Response.json({ error: errorMessage(err) }, { status: 502 });
+    if (mode === "prescription") {
+      const provider = getPrescriptionVisionProvider();
+      const result = await provider.transcribe(match[1], match[2]);
+      return Response.json({ ...result, provider: provider.id });
+    }
+    const ai = getGemini();
+    if (!ai) return missingKeyResponse();
+    const response = await generatePrimary(ai, {
+      contents: [{ role: "user", parts: [{ inlineData: { mimeType: match[1], data: match[2] } }, { text: packPrompt(typeof request.ocrText === "string" ? request.ocrText : "") }] }],
+      config: { responseMimeType: "application/json", responseSchema: PACK_SCHEMA, temperature: 0 },
+    }, 25_000);
+    const extracted = safeParseModelJson(response.text ?? "{}") as Record<string, unknown>;
+    const rawExpiry = typeof extracted.expiry === "string" ? extracted.expiry.trim() : "";
+    const normalizedExpiry = normaliseExpiry(rawExpiry);
+    const data: Record<string, unknown> = {
+      ...extracted,
+      brandName: typeof extracted.name === "string" ? extracted.name : "",
+      name: typeof extracted.name === "string" ? extracted.name : "",
+      genericName: typeof extracted.genericName === "string" ? extracted.genericName : "",
+      strength: typeof extracted.strength === "string" ? extracted.strength : "",
+      form: typeof extracted.form === "string" ? extracted.form : "",
+      manufacturer: typeof extracted.manufacturer === "string" ? extracted.manufacturer : "",
+      batch: typeof extracted.batch === "string" ? extracted.batch : "",
+      expiryAsRead: rawExpiry,
+      expiry: normalizedExpiry,
+      expiryStatus: !rawExpiry ? "unreadable" : normalizedExpiry ? "needs-confirmation" : "invalid",
+      ingredients: [],
+      excipients: { status: "unknown", names: [] },
+      ocrText: typeof request.ocrText === "string" ? request.ocrText.slice(0, 16000) : "",
+      packagingMaterial: "unknown",
+    };
+    const databaseMatch = matchPackMedicine({
+      name: String(data.name), genericName: String(data.genericName), strength: String(data.strength),
+      form: String(data.form), manufacturer: String(data.manufacturer),
+    });
+    const chemicalReferences: NonNullable<Awaited<ReturnType<typeof pubchemChemicalReference>>>[] = [];
+    if (databaseMatch.status === "verified-database-match") {
+      const candidate = databaseMatch.candidates?.[0];
+      if (candidate) {
+        const ingredients = candidate.composition.map((item) => ({ name: item.name, mg: Number(item.strength.match(/\d+(?:\.\d+)?/)?.[0]) || undefined }));
+        data.ingredients = ingredients;
+        const references = await Promise.all(ingredients.map((ingredient) => pubchemChemicalReference(ingredient.name)));
+        chemicalReferences.push(...references.filter((reference): reference is NonNullable<typeof reference> => Boolean(reference)));
+      }
+    }
+    const retrievedAt = new Date().toISOString();
+    data.databaseMatch = databaseMatch;
+    data.chemicalReferences = chemicalReferences.map((value) => ({
+      ingredient: value.ingredient, source: value.source, retrievedAt: value.retrievedAt, cid: value.cid,
+      synonyms: value.synonyms, molecularFormula: value.molecularFormula, molecularWeight: value.molecularWeight,
+      iupacName: value.iupacName, inchiKey: value.inchiKey, url: value.url,
+    }));
+    data.sourceReferences = [
+      { label: "Local Indian medicine catalogue (MIT dataset)", url: "https://github.com/junioralive/Indian-Medicine-Dataset", retrievedAt: databaseMatch.retrievedAt, role: "Candidate matching; not an official registry" },
+      ...chemicalReferences.map((value) => ({ label: "PubChem PUG REST", url: value.url, retrievedAt: value.retrievedAt, role: "Chemical reference properties; not formulation or reuse approval" })),
+      { label: "CDSCO new drugs approved", url: "https://cdscoonline.gov.in/CDSCO/soam/drug_data.jsp", retrievedAt, role: "Regulatory reference only; not a complete medicine catalogue" },
+      { label: "ABDM Drug Registry", url: "https://drugregistry.abdm.gov.in/dr/v3", retrievedAt, role: "Official portal; current API contract/access not configured" },
+      { label: "NRCeS Common Drug Codes for India", url: "https://www.nrces.in/services/national-releases", retrievedAt, role: "Catalogue release and package licence reference" },
+    ];
+    return Response.json({ data, model: response.modelVersion });
+  } catch (error) {
+    return Response.json({ error: errorMessage(error) }, { status: 502 });
   }
 }

@@ -26,7 +26,9 @@ export function daysUntil(date: string) {
 export type ExpiryState = "expired" | "soon" | "ok" | "unknown";
 
 export function expiryState(expiry?: string): ExpiryState {
-  if (!expiry) return "unknown";
+  if (!expiry || !/^\d{4}-\d{2}-\d{2}$/.test(expiry)) return "unknown";
+  const parsed = new Date(`${expiry}T00:00:00`);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== expiry) return "unknown";
   const d = daysUntil(expiry);
   if (d < 0) return "expired";
   if (d <= 30) return "soon";
@@ -66,6 +68,8 @@ export function normaliseExpiry(input?: string): string | undefined {
   if (!y || !m || m < 1 || m > 12) return undefined;
   if (y < 100) y += 2000;
   if (!d) d = new Date(y, m, 0).getDate();
+  const maxDay = new Date(y, m, 0).getDate();
+  if (!Number.isInteger(d) || d < 1 || d > maxDay) return undefined;
   return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 
@@ -84,21 +88,6 @@ export function formatTime(hhmm: string) {
   const [h, m] = hhmm.split(":").map(Number);
   const suffix = h >= 12 ? "PM" : "AM";
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${suffix}`;
-}
-
-export function defaultTimes(timesPerDay?: number): string[] {
-  switch (timesPerDay) {
-    case 1:
-      return ["09:00"];
-    case 2:
-      return ["09:00", "21:00"];
-    case 3:
-      return ["08:00", "14:00", "20:00"];
-    case 4:
-      return ["08:00", "12:00", "16:00", "20:00"];
-    default:
-      return [];
-  }
 }
 
 export function toForm(value?: string): MedForm {
