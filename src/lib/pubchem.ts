@@ -12,16 +12,47 @@ export interface PubchemUses {
   uses: string[];
 }
 
-const g = globalThis as unknown as { __pubchemV2?: Map<string, PubchemUses | null> };
-const cache = (g.__pubchemV2 ??= new Map());
+const g = globalThis as unknown as { __pubchemV3?: Map<string, PubchemUses | null> };
+const cache = (g.__pubchemV3 ??= new Map());
 
-const clean = (name: string) =>
-  name
+/** Indian pharmacopoeia spellings and label words → the names PubChem knows. */
+const SPELLINGS: [RegExp, string][] = [
+  [/sulphate/g, "sulfate"],
+  [/sulphide/g, "sulfide"],
+  [/sulpha/g, "sulfa"],
+  [/aluminium/g, "aluminum"],
+  [/amoxycillin/g, "amoxicillin"],
+  [/cephalexin/g, "cefalexin"],
+  [/frusemide/g, "furosemide"],
+  [/salbutamol/g, "albuterol"],
+  [/adrenaline/g, "epinephrine"],
+  [/lignocaine/g, "lidocaine"],
+  [/glyceryl trinitrate/g, "nitroglycerin"],
+  [/rifampicin/g, "rifampin"],
+  [/oestradiol/g, "estradiol"],
+  [/\bvitamin c\b/g, "ascorbic acid"],
+  [/\bvitamin d3\b/g, "cholecalciferol"],
+  [/\bvitamin b12\b/g, "cyanocobalamin"],
+  [/\bvitamin b1\b/g, "thiamine"],
+  [/\bvitamin e\b/g, "tocopherol"],
+  [/\bsoda bicarb\b/g, "sodium bicarbonate"],
+  [/\bglycerine\b/g, "glycerin"],
+];
+
+/** "Ferrous Sulphate IP (dried) 200mg" → "ferrous sulfate" */
+export const pubchemName = (name: string) => {
+  let n = name
     .toLowerCase()
-    .replace(/\b(i\.?p\.?|b\.?p\.?|u\.?s\.?p\.?)\b/g, "")
+    .replace(/\b(i\.?p\.?|b\.?p\.?|u\.?s\.?p\.?)(?=\s|$)/g, "")
     .replace(/\(.*?\)/g, "")
+    .replace(/\d+(\.\d+)?\s*(mg|mcg|g|ml|iu|%|w\/v|w\/w)\b/g, "")
+    .replace(/[^a-z0-9,\- ]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+  for (const [re, to] of SPELLINGS) n = n.replace(re, to);
+  return n;
+};
+const clean = pubchemName;
 
 export async function pubchemUses(ingredient: string): Promise<PubchemUses | null> {
   const name = clean(ingredient);

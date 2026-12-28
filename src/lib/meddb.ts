@@ -1,4 +1,5 @@
 import "server-only";
+import { COMBOS, NOT_MEDICINES, SYNONYMS } from "./globalnames";
 import { readFileSync } from "fs";
 import path from "path";
 import { parseMg } from "./drugs";
@@ -88,6 +89,9 @@ const NOISE = new Set([
   "respules",
   "rotacap",
   "inhaler",
+  "puff",
+  "puffs",
+  "neb",
   "and",
   "with",
   "the",
@@ -197,6 +201,9 @@ const KIND: Record<string, string> = {
   ointment: "topical",
   gel: "topical",
   lotion: "topical",
+  inhaler: "inhaled",
+  respules: "inhaled",
+  rotacap: "inhaled",
 };
 function sameKind(a?: string, b?: string) {
   if (!a || !b) return true;
@@ -262,7 +269,17 @@ export function matchMedicine(name: string, strength?: string, form?: string): M
 function matchOne(name: string, strength?: string, form?: string): MedMatch {
   const db = load();
   const q = normalizeName(name);
-  const strengthNum = /(\d+(?:\.\d+)?)/.exec(strength ?? "")?.[1];
+  // Bullets and Latin marks before the name ("O Toneferon", "S 1 dd") are not part of it.
+  while (q.length > 1 && (q[0].length === 1 || /^\d+$/.test(q[0]))) q.shift();
+  if (!/[a-z]{2}/.test(q[0])) {
+    return { status: "notfound", alternatives: [], why: "No medicine name was read.", soldStrengths: [] };
+  }
+  // "5ml" written on a syrup line is the dose to take, not the product's strength.
+  const isVolume = (x: string) => /^\s*\d+(?:\.\d+)?\s*ml\s*$/i.test(x);
+  const strengthNum = isVolume(strength ?? "") ? undefined : /(\d+(?:\.\d+)?)/.exec(strength ?? "")?.[1];
+  const volumes = new Set(
+    [...name.toLowerCase().matchAll(/(\d+(?:\.\d+)?)\s*(?:ml|puffs?|drops?|units?|tsp)\b/g)].map((x) => x[1]),
+  );
   if (!q.length) return { status: "notfound", alternatives: [], why: "No medicine name was read.", soldStrengths: [] };
 
   // 1. Candidate brands: same first word, or a close spelling of it.
@@ -300,7 +317,7 @@ function matchOne(name: string, strength?: string, form?: string): MedMatch {
           score -= 1.5;
         }
       }
-      const wanted = [...q.filter((w) => /^\d/.test(w)), ...(strengthNum ? [strengthNum] : [])];
+      const wanted = [...q.filter((w) => /^\d/.test(w) && !volumes.has(w)), ...(strengthNum ? [strengthNum] : [])];
       const entryNums = new Set([...e.numbers, ...strengthsOf(e).map((s) => /(\d+(?:\.\d+)?)/.exec(s)?.[1] ?? "")]);
       let numberOk = true;
       for (const n of wanted) {
@@ -311,7 +328,7 @@ function matchOne(name: string, strength?: string, form?: string): MedMatch {
         }
       }
       if (form && e.form === form) score += 1;
-      if (!sameKind(form, e.form)) score -= 1;
+      if (!sameKind(form, e.form)) score -= 3; // a syrup is not the inhaler that was written
       score -= Math.max(0, e.tokens.length - q.length) * 0.3; // prefer the plain version over "… Kid Syrup"
       if (e.discontinued) score -= 2;
       scored.push({ e, score, firstD, allWords, numberOk });
@@ -347,6 +364,10 @@ function matchOne(name: string, strength?: string, form?: string): MedMatch {
   if (top.firstD === 0 && top.allWords && top.numberOk && formOk) {
     status = "exact";
     why = `Found "${top.e.name}" in the medicine database.`;
+  } else if (top.firstD === 0 && !formOk && form) {
+    // Same name but a different form (eye ointment for eye drops): a different product, so never swap it in.
+    status = "unsure";
+    why = `"${top.e.name}" is a ${top.e.form}, but a ${form} was written. Pick the right one or check the pack.`;
   } else if (top.firstD <= 1 && gap >= 1.5 && (top.firstD === 0 || (q[0].length >= 5 && top.allWords && formOk))) {
     // A spelling correction must fit every written word and the form, or it stays "unsure".
     // Short words ("Aliz") are one letter away from too many brands to be confident.
@@ -360,4 +381,91 @@ function matchOne(name: string, strength?: string, form?: string): MedMatch {
     why = `"${name}" could be several medicines. Pick the right one.`;
   }
   return { status, best: strip(top.e), alternatives: distinct.slice(1).map(strip), why, soldStrengths };
+}
+
+interface Generic {
+  /** Ingredients in the Indian database's spelling. */
+  ingredients: string[];
+  /** Why this name means these ingredients, if it isn't the Indian name itself. */
+  via?: string;
+}
+let generics: Map<string, Generic> | undefined;
+
+function genericIndex() {
+  if (generics) return generics;
+  const g = new Map<string, Generic>();
+  for (const e of load().entries) {
+    if (e.composition.length !== 1 || e.discontinued) continue;
+    const k = e.composition[0].name.toLowerCase();
+    if (k.length >= 4 && !g.has(k)) g.set(k, { ingredients: [k] });
+  }
+  for (const [alt, ind] of Object.entries(SYNONYMS)) {
+    if (!g.has(alt)) g.set(alt, { ingredients: [ind], via: `${alt} is another name for ${ind}` });
+    if (!g.has(ind)) g.set(ind, { ingredients: [ind] });
+  }
+  for (const [alt, parts] of Object.entries(COMBOS))
+    g.set(alt, { ingredients: parts, via: `${alt} = ${parts.join(" + ")}` });
+  // International generic names from DDInter (drugs not sold in India, or under their US name).
+  try {
+    const ddi = JSON.parse(readFileSync(path.join(process.cwd(), "data", "ddinter.json"), "utf8")) as {
+      drugs: [string, string][];
+    };
+    for (const [n] of ddi.drugs) {
+      const k = n.toLowerCase().replace(/\s*\(.*\)$/, "");
+      if (k.length >= 4 && !g.has(k) && !NOT_MEDICINES.has(k)) g.set(k, { ingredients: [k] });
+    }
+  } catch {
+    /* DDInter is optional here */
+  }
+  generics = g;
+  return g;
+}
+
+/**
+ * A generic medicine name, Indian, US, UK or WHO ("Loratadine", "Acetaminophen", "Co-amoxiclav"),
+ * spelling slips allowed ("Tetacycline"). The generic name is the medicine itself, so no brand needs picking.
+ */
+export function genericMedicine(
+  text: string,
+): { label: string; ingredients: string[]; via?: string; exact: boolean } | undefined {
+  const g = genericIndex();
+  const clean =
+    " " +
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9 -]/g, " ")
+      .replace(/\s+/g, " ") +
+    " ";
+  // Longest name first, so "hyoscine butylbromide" beats "hyoscine".
+  let best: string | undefined;
+  for (const words of [4, 3, 2, 1]) {
+    const toks = clean.trim().split(" ");
+    for (let i = 0; i + words <= toks.length && !best; i++) {
+      const phrase = toks.slice(i, i + words).join(" ");
+      if (phrase.length >= 3 && g.has(phrase)) best = phrase;
+      // A name split in two ("Hydroxy Chloroquine", "Levo Cetirizine") is one medicine, not the second half.
+      const joined = words === 2 ? phrase.replace(" ", "") : "";
+      if (!best && joined.length >= 8 && g.has(joined)) best = joined;
+    }
+    if (best) break;
+  }
+  if (best) {
+    const hit = g.get(best)!;
+    return { label: best, ingredients: hit.ingredients, via: hit.via, exact: true };
+  }
+  // A spelling slip, only for longer words (short ones are too close to each other).
+  for (const w of clean.trim().split(" ")) {
+    if (w.length < 7 || !/^[a-z]+$/.test(w)) continue;
+    // Same first letter, and one slip per word (two only in long names): "Panadol" must never become "danazol".
+    const max = w.length >= 10 ? 2 : 1;
+    const near = [...g.keys()].filter(
+      (k) => k[0] === w[0] && Math.abs(k.length - w.length) <= max && lev(w, k, max) <= max,
+    );
+    // Several close names are fine if they all mean the same medicine (amoxycillin / amoxicillin).
+    if (near.length && new Set(near.map((k) => g.get(k)!.ingredients.join("+"))).size === 1) {
+      const hit = g.get(near[0])!;
+      return { label: near[0], ingredients: hit.ingredients, via: hit.via, exact: false };
+    }
+  }
+  return undefined;
 }

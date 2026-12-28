@@ -1,5 +1,6 @@
 import { Type, type Schema } from "@google/genai";
 import { errorMessage, generate, getGemini, missingKeyResponse } from "@/lib/gemini";
+import { identifyForeignBrands } from "@/lib/foreignbrands";
 import { analyseItem } from "@/lib/rxanalyse";
 import type { PrescriptionData } from "@/lib/types";
 
@@ -67,8 +68,10 @@ const PACK_SCHEMA: Schema = {
 const PROMPTS = {
   prescription: `Read this medical prescription (it may be handwritten, typical of Indian clinics).
 For every medicine, first copy its whole line exactly as written into "raw" (this is checked by other software, so do not tidy it), then extract dose, frequency and duration.
-A number followed by "mo", "m", "wk" or "d" is a duration (1mo = 1 month), not a strength. Expand common Indian shorthand:
-1-0-1 = twice a day (morning & night), 1-1-1 / TDS = three times, BD = twice, OD = once, HS = at bedtime, SOS = only when needed (timesPerDay 0), AC = before food, PC = after food.
+In "raw", keep durations exactly as written, including doctors' fractions: "5/7" (5 days), "1/52" (1 week), "1/12" (1 month). Never rewrite them as "5d".
+A number followed by "mo", "m", "wk" or "d" is a duration (1mo = 1 month), not a strength. Expand common shorthand:
+1-0-1 = twice a day (morning & night), 1-1-1 / TDS = three times, QDS = four times, BD = twice, OD / daily = once, HS / nocte = at bedtime, SOS / PRN = only when needed (timesPerDay 0), STAT = one dose straight away (timesPerDay 0), AC = before food, PC = after food, "c" with a bar = with.
+List only medicines. Skip tests, procedures, plans, diagnoses, advice and notes (e.g. "Plan: FESS", "Temp chart", "CBC").
 Do not guess: if a word is unclear, give your best reading and list it in "unreadable".
 If the image is not a prescription, return an empty medicines list and explain in "unreadable".`,
   pack: `Read this photo of a medicine strip, box or bottle. Extract the details printed on it.
@@ -105,12 +108,14 @@ export async function POST(req: Request) {
           temperature: 0, // as repeatable as possible: same photo, same reading
         },
       },
-      25_000,
+      mode === "pack" ? 10_000 : 25_000, // printed packs are quick to read; handwriting needs longer
     );
     const data = JSON.parse(res.text ?? "{}");
     if (mode !== "prescription") return Response.json({ data });
     // MedCycle's own checking step: rules + medicine database, per medicine.
     const analysis = ((data as PrescriptionData).medicines ?? []).map(analyseItem);
+    const written = ((data as PrescriptionData).medicines ?? []).map((m) => m.name ?? "");
+    await identifyForeignBrands(ai, analysis, written); // brands sold outside India
     return Response.json({ data, analysis, model: res.modelVersion });
   } catch (err) {
     return Response.json({ error: errorMessage(err) }, { status: 502 });

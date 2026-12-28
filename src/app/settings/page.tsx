@@ -1,6 +1,7 @@
 "use client";
 
 import { Download, Moon, Sun, Trash2, Wind } from "lucide-react";
+import { InstallCard } from "@/components/Pwa";
 import { Button, Card, PageHeader } from "@/components/ui";
 import { useHydrated, useStore } from "@/lib/store";
 import type { Settings } from "@/lib/types";
@@ -156,6 +157,8 @@ export default function SettingsPage() {
           ]}
         />
       </Card>
+
+      <InstallCard />
 
       <Card>
         <h2 className="mb-2 text-lg font-semibold">Notifications</h2>

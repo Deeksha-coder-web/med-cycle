@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { notify } from "@/lib/pwa";
 import { useStore } from "@/lib/store";
 import { formatTime, isoDate } from "@/lib/utils";
 
@@ -30,10 +31,11 @@ export function Reminders() {
           const key = `${today}|${med.id}|${t}`;
           if (minutes >= due && minutes - due <= 30 && !doses[key] && !notified.current.has(key)) {
             notified.current.add(key);
-            new Notification(`Time for ${med.name}`, {
+            notify(`Time for ${med.name}`, {
               body: `${formatTime(t)} dose${med.instructions ? ` · ${med.instructions}` : ""}`,
               tag: key,
-            });
+              url: "/",
+            }).catch(() => {});
           }
         }
       }

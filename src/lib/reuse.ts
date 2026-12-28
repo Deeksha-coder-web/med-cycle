@@ -1,13 +1,15 @@
 /**
  * What a student can do with a medicine they have logged, beyond taking it.
  *
- * Three layers, strongest first:
- *  1. Verified profiles (this file): everyday and emergency uses with steps and sources.
- *  2. Return rules (this file): classes that must never be reused at home (antibiotics, hormones,
- *     painkillers, iron, vitamins, controlled drugs). These also block AI research.
- *  3. AI research (/api/reuse-research): for anything else, Gemini reads PubChem's "Uses" data and may
- *     suggest cleaning, garden or household uses only, each tied to quoted evidence. Never emergency or
- *     anything swallowed: those come only from layer 1.
+ * Layers, strongest first:
+ *  1. Verified profiles (this file): everyday and emergency uses with steps, sources and an evidence level.
+ *  2. Limits (this file): what a class of medicine must not be used for, and why. A limit only rules
+ *     out what its evidence covers ("not for plants"); a few rule out everything (antibiotics,
+ *     hormones, anti-inflammatories, controlled drugs, injections, inhalers).
+ *  3. Hazards: dangers to people or pets, shown as warnings next to a use, never a reason to rule it out.
+ *  4. AI research (/api/reuse-research): for every purpose not ruled out, Gemini reads PubChem's "Uses"
+ *     data and may suggest cleaning, garden or household uses, each tied to quoted evidence. Never
+ *     emergency or anything swallowed: those come only from layer 1.
  * Shared by the Treatment lab page and the AI assistant so they always agree.
  */
 
@@ -92,6 +94,8 @@ export interface Profile {
   match: RegExp;
   /** Other ingredients that may be present. Anything else means this profile doesn't apply. */
   alsoAllowed?: RegExp;
+  /** When ingredients are known, one of them must match this too (e.g. an acid for a fizzing powder). */
+  requires?: RegExp;
   /** Medicine forms this applies to. Undefined = any. */
   forms?: string[];
   uses: Use[];
@@ -194,6 +198,27 @@ const S = {
   pubchemCarbon: {
     label: "PubChem: activated charcoal (adsorbent)",
     url: "https://pubchem.ncbi.nlm.nih.gov/compound/5462310#section=Uses",
+  },
+  uwBakingSoda: {
+    label: "UW-Extension: baking soda for cleaning",
+    url: "https://oconto.extension.wisc.edu/files/2011/02/Baking-Soda.pdf",
+  },
+  ufBakingSoda: {
+    label: "UF/IFAS Extension: baking soda",
+    url: "https://blogs.ifas.ufl.edu/libertyco/2019/04/01/baking-soda-pantry-powerhouse/",
+  },
+  boardOil: { label: "Bob Vila: cutting board oils", url: "https://bobvila.com/articles/best-cutting-board-oil" },
+  boardOilSteps: {
+    label: "Misen: oiling a cutting board",
+    url: "https://misen.com/blogs/news/oil-your-cutting-board-5-minute-step-by-step-guide",
+  },
+  jellyRust: {
+    label: "House Digest: petroleum jelly against rust",
+    url: "https://housedigest.com/1232090/the-petroleum-jelly-hack-that-helps-prevent-rust",
+  },
+  jellyUses: {
+    label: "Bob Vila: household uses of petroleum jelly",
+    url: "https://www.bobvila.com/articles/vaseline-uses/",
   },
   pubchemBicarb: {
     label: "PubChem: sodium bicarbonate uses",
@@ -491,6 +516,7 @@ export const PROFILES: Profile[] = [
     id: "fizz",
     product: "Plain fizz salts (Eno, soda bicarb)",
     match: /sodium\s*bicarbonate|soda\s*bicarb|fruit\s*salt|\beno\b/i,
+    requires: /citric|tartaric|eno|fruit\s*salt/i,
     alsoAllowed: /citric\s*acid|sodium\s*carbonate|ascorbic\s*acid|vitamin\s*c\b/i,
     uses: [
       {
@@ -509,6 +535,90 @@ export const PROFILES: Profile[] = [
         ],
         afterExpiry: { ok: true, note: "It fizzes less if damp, but still cleans." },
         sources: [S.pubchemBicarb],
+      },
+    ],
+  },
+  {
+    id: "bicarb",
+    product: "Baking-soda tablets or powder (sodium bicarbonate, e.g. Soda Mint)",
+    match: /sodium\s*bicarbonate|soda\s*bicarb|soda\s*mint/i,
+    alsoAllowed: /peppermint|menthol|sucrose|sugar|starch/i,
+    forms: ["tablet", "other"],
+    uses: [
+      {
+        case: "everyday",
+        evidence: "some",
+        title: "Gentle scrub for steel, sinks and mugs",
+        when: "Tea stains in mugs, marks on steel vessels, a grubby sink. It cleans; it doesn't disinfect.",
+        steps: [
+          { pict: "crush", text: "Crush 5–10 tablets into powder." },
+          { pict: "dissolve", text: "Add a few drops of water to make a paste." },
+          { pict: "wipe", text: "Rub with a damp sponge." },
+          { pict: "rinse", text: "Rinse well; mint tablets leave a sugary film." },
+        ],
+        cautions: ["Test on a hidden spot of painted or polished surfaces first."],
+        afterExpiry: KEEP,
+        sources: [S.uwBakingSoda, S.ufBakingSoda, S.pubchemBicarb],
+      },
+      {
+        case: "everyday",
+        evidence: "some",
+        title: "Odour absorber for a shoe rack, bin or fridge",
+        when: "Small closed spaces that smell.",
+        steps: [
+          { pict: "crush", text: "Crush 10 tablets into powder." },
+          { pict: "bottle", text: "Put it in an open dish or a cloth pouch." },
+          { pict: "fridge", text: "Leave it in the fridge, shoe rack or bin." },
+          { pict: "calendar", text: "Replace monthly." },
+        ],
+        cautions: ["If children can reach it, use a closed cloth pouch instead of an open dish."],
+        afterExpiry: KEEP,
+        sources: [S.uwBakingSoda, S.pubchemBicarb],
+      },
+    ],
+  },
+  {
+    id: "paraffin",
+    product: "Plain liquid paraffin (mineral oil), unflavoured",
+    match: /liquid\s*paraffin|light\s*liquid\s*paraffin|mineral\s*oil/i,
+    forms: ["other", "syrup"],
+    uses: [
+      {
+        case: "everyday",
+        evidence: "anecdotal",
+        title: "Oil a wooden chopping board or spoon",
+        when: "Dry, pale or cracking wood. Pharmacy-grade (IP) liquid paraffin is the same oil sold as board oil.",
+        steps: [
+          { pict: "rinse", text: "Wash and fully dry the board." },
+          { pict: "dropper", text: "Pour a few drops on and spread with a cloth." },
+          { pict: "wait", text: "Leave overnight to soak in." },
+          { pict: "wipe", text: "Wipe off the extra. Repeat monthly." },
+        ],
+        cautions: ["Only plain, unflavoured liquid paraffin; not laxative mixes like Cremaffin."],
+        afterExpiry: KEEP,
+        sources: [S.boardOil, S.boardOilSteps],
+      },
+    ],
+  },
+  {
+    id: "jelly",
+    product: "Petroleum jelly (white soft paraffin, e.g. Vaseline)",
+    match: /petroleum\s*jelly|white\s*soft\s*paraffin|yellow\s*soft\s*paraffin|vaseline/i,
+    forms: ["cream", "other"],
+    uses: [
+      {
+        case: "everyday",
+        evidence: "anecdotal",
+        title: "Stop rust on tools and free a stiff zip",
+        when: "Scissors, cycle locks, tools you store for a while; a sticky zip or squeaky hinge.",
+        steps: [
+          { pict: "wipe", text: "Clean and dry the metal first." },
+          { pict: "dropper", text: "Rub on a very thin layer." },
+          { pict: "wipe", text: "Wipe off the extra so it doesn't collect dust." },
+        ],
+        cautions: ["A temporary fix: it attracts dirt, so wipe and reapply now and then."],
+        afterExpiry: KEEP,
+        sources: [S.jellyRust, S.jellyUses],
       },
     ],
   },
@@ -601,6 +711,7 @@ export const PROFILES: Profile[] = [
         cautions: [
           "UK guidance supports this; US guidance leaves it to the emergency operator. Ask them.",
           "Don't go searching for aspirin: getting help comes first.",
+          "Plain or dispersible aspirin works fastest; if you only have coated tablets, chew them.",
         ],
         afterExpiry: { ok: false, note: "Use in-date aspirin for this. Return expired tablets." },
         sources: [S.bhf, S.sja, S.medlineHeart],
@@ -679,12 +790,34 @@ export const LIMITS: Limit[] = [
   {
     id: "vitamin",
     label: "Vitamin",
-    match: /folic|vitamin|b\s*complex|biotin|cyanocobalamin|methylcobalamin|riboflavin|thiamine|niacin|multivitamin/i,
+    match:
+      /folic|vitamin|ascorbic|ascorbate|cholecalciferol|tocopherol|b\s*complex|biotin|cyanocobalamin|methylcobalamin|riboflavin|thiamine|niacin|multivitamin/i,
     blocks: ["garden"],
     reason: "Healthy plants make their own vitamins; trials of vitamin B1 on plants found no benefit.",
     sources: [S.wsuB1, S.azB1],
   },
 ];
+
+/** Forms that must go back whatever they contain: the container itself is the danger. */
+const FORM_LIMITS: Record<string, Limit> = {
+  injection: {
+    id: "injection",
+    label: "Injection, pen or needle",
+    match: /$^/,
+    blocks: "all",
+    reason:
+      "Needles and injectables are biomedical waste: hand them to a hospital or clinic's waste desk, never reuse them.",
+    sources: [S.cdsco],
+  },
+  inhaler: {
+    id: "inhaler",
+    label: "Inhaler",
+    match: /$^/,
+    blocks: "all",
+    reason: "Inhaler cans are pressurised: never puncture, burn or empty them. Return them for safe disposal.",
+    sources: [S.cdsco],
+  },
+};
 
 /** Dangers to people or pets: shown as a warning next to any use, never a reason to rule a use out. */
 const HAZARDS: { match: RegExp; text: string }[] = [
@@ -725,6 +858,8 @@ export function planFor(m: MedLike): Plan {
   const names = ingredientNames(m);
   const text = [...names, m.name].join(" ");
   const limits = LIMITS.filter((l) => l.match.test(text));
+  const byForm = m.form ? (FORM_LIMITS[m.form] as Limit | undefined) : undefined;
+  if (byForm) limits.unshift(byForm);
   if (!limits.length) {
     // Category alone is only trusted for safety-critical classes (ingredients may be missing).
     const byCategory = LIMITS.find((l) => l.category && l.category === m.category && l.blocks === "all");
@@ -743,6 +878,8 @@ export function planFor(m: MedLike): Plan {
       ? names.filter((n) => !p.match.test(n) && !(p.alsoAllowed?.test(n) ?? false))
       : [];
     if (extras.length) continue; // a combination product: this profile doesn't describe it
+    if (p.requires && m.ingredients?.length && !names.some((n) => p.requires!.test(n)) && !p.requires.test(m.name))
+      continue;
     if (p.forms && m.form && !p.forms.includes(m.form)) {
       const kind = p.forms.includes("drops")
         ? "the liquid"
@@ -787,6 +924,8 @@ export interface Research {
   error?: string;
   /** Which model answered; a "lite" backup model is less thorough. */
   model?: string;
+  /** Ingredients found in the medicine database when the medicine was logged without them. */
+  ingredients?: { name: string; mg?: number }[];
 }
 
 /** Compact version of the rules for the AI assistant's system prompt. */
@@ -801,10 +940,12 @@ export function assistantReuseRules() {
         )
         .join("\n"),
   ).join("\n");
-  const limits = LIMITS.map(
-    (l) =>
-      `- ${l.label}: ${l.blocks === "all" ? "no use at all outside the body" : `not for ${l.blocks.join(", ")} use`}. ${l.reason}`,
-  ).join("\n");
+  const limits = [...Object.values(FORM_LIMITS), ...LIMITS]
+    .map(
+      (l) =>
+        `- ${l.label}: ${l.blocks === "all" ? "no use at all outside the body" : `not for ${l.blocks.join(", ")} use`}. ${l.reason}`,
+    )
+    .join("\n");
   const hazards = HAZARDS.map((h) => `- ${h.text}`).join("\n");
   return `Using a medicine for another purpose (only when the student asks, e.g. near expiry or not needed):
 Verified uses. Give the steps exactly as written; for emergencies, say to call 108 first where relevant:

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ChevronDown, ExternalLink, Loader2, PackageCheck, Search, Siren, Sparkles } from "lucide-react";
 import { Pictogram } from "./Pictogram";
 import { Badge, Button } from "./ui";
-import { researchMedicine } from "@/lib/research";
+import { researchMedicine, withResearch } from "@/lib/research";
 import { planFor, type AiUse, type Source, type Step, type Use } from "@/lib/reuse";
 import { useHydrated, useStore } from "@/lib/store";
 import type { Medicine } from "@/lib/types";
@@ -14,7 +14,8 @@ import { cn, daysUntil, formatDate } from "@/lib/utils";
 const SOON_DAYS = 60;
 
 /** Treatment lab: for each medicine the student has logged, what else it can be used for. */
-export function BeforeExpiry() {
+/** `focus`: a medicine id to open and scroll to (from "Other uses" on a medicine card). */
+export function BeforeExpiry({ focus }: { focus?: string }) {
   const hydrated = useHydrated();
   const [medicines, setMedicines] = useStore("medicines");
   const [running, setRunning] = useState<Set<string>>(new Set());
@@ -33,7 +34,7 @@ export function BeforeExpiry() {
     started.current.add(m.id);
     setRunning((s) => new Set(s).add(m.id));
     const result = await researchMedicine(m);
-    setMedicines((prev) => prev.map((x) => (x.id === m.id ? { ...x, research: result } : x)));
+    setMedicines((prev) => prev.map((x) => (x.id === m.id ? withResearch(x, result) : x)));
     setRunning((s) => {
       const n = new Set(s);
       n.delete(m.id);
@@ -72,7 +73,14 @@ export function BeforeExpiry() {
   return (
     <ul className="space-y-3">
       {list.map(({ m, days }) => (
-        <MedCard key={m.id} m={m} days={days} running={running.has(m.id)} onResearch={() => research(m)} />
+        <MedCard
+          key={m.id}
+          m={m}
+          days={days}
+          focused={m.id === focus}
+          running={running.has(m.id)}
+          onResearch={() => research(m)}
+        />
       ))}
     </ul>
   );
@@ -82,15 +90,21 @@ function MedCard({
   m,
   days,
   running,
+  focused,
   onResearch,
 }: {
   m: Medicine;
   days: number | null;
   running: boolean;
+  focused?: boolean;
   onResearch: () => void;
 }) {
   const expired = days !== null && days < 0;
-  const [open, setOpen] = useState(m.status === "not-needed" || (days !== null && days <= SOON_DAYS));
+  const [open, setOpen] = useState(focused || m.status === "not-needed" || (days !== null && days <= SOON_DAYS));
+  const ref = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focused) ref.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [focused]);
   const plan = planFor(m);
   const usable = plan.uses.filter((u) => !expired || u.afterExpiry.ok);
   const blockedByExpiry = plan.uses.filter((u) => expired && !u.afterExpiry.ok);
@@ -100,7 +114,7 @@ function MedCard({
   const hasAny = usable.length + ai.length > 0;
 
   return (
-    <li className="border-2 border-slate-900 bg-white">
+    <li ref={ref} className={cn("scroll-mt-4 border-2 border-slate-900 bg-white", focused && "ring-4 ring-teal-600")}>
       <button
         onClick={() => setOpen((o) => !o)}
         className="flex w-full flex-wrap items-center justify-between gap-2 p-3 text-left"
@@ -126,8 +140,8 @@ function MedCard({
 
       {open && (
         <div className="space-y-4 border-t-2 border-slate-900 p-3">
-          {everyday.length > 0 && <Group title="Everyday" uses={everyday} />}
           {emergency.length > 0 && <Group title="In an emergency" uses={emergency} emergency />}
+          {everyday.length > 0 && <Group title="Everyday" uses={everyday} />}
           {blockedByExpiry.map((u) => (
             <p key={u.title} className="text-sm text-slate-600">
               <span className="font-medium">{u.title}:</span> {u.afterExpiry.note}
@@ -135,7 +149,7 @@ function MedCard({
           ))}
 
           {hasAny && plan.hazards.length > 0 && (
-            <p className="text-sm font-medium text-red-800">⚠ Safety: {plan.hazards.join(" ")}</p>
+            <p className="text-sm text-slate-600">Keep in mind: {plan.hazards.join(" ")}</p>
           )}
 
           {plan.researchable.length > 0 && (
@@ -160,7 +174,11 @@ function MedCard({
                 </p>
               ) : m.research ? (
                 <p className="text-xs text-slate-500">
-                  {ai.length ? "Researched from PubChem" : "Researched: nothing practical and safe found"}
+                  {ai.length
+                    ? "Researched from PubChem"
+                    : plan.uses.length
+                      ? "Researched for more uses: nothing else found"
+                      : "Researched: nothing practical and safe found"}
                   {m.research.model && /lite/i.test(m.research.model) ? " (quick check by a backup model)" : ""}.{" "}
                   <button onClick={onResearch} className="underline">
                     Research again
@@ -282,7 +300,7 @@ function Steps({ steps }: { steps: Step[] }) {
 
 function Cautions({ list }: { list: string[] }) {
   if (!list.length) return null;
-  return <p className="mt-2 text-sm text-amber-900">⚠ {list.join(" ")}</p>;
+  return <p className="mt-2 text-sm text-slate-600">Note: {list.join(" ")}</p>;
 }
 
 function Sources({ list }: { list: Source[] }) {

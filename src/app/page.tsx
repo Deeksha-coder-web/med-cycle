@@ -1,9 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, Bot, FileText, Hospital, Phone, Pill, Recycle, ScrollText, type LucideIcon } from "lucide-react";
+import {
+  ArrowRight,
+  Bot,
+  FileText,
+  FlaskConical,
+  Hospital,
+  Phone,
+  Pill,
+  Recycle,
+  ScrollText,
+  type LucideIcon,
+} from "lucide-react";
 import { DoseList, useTodayDoses } from "@/components/DoseList";
 import { PharmacyLabel } from "@/components/PharmacyLabel";
+import { InstallCard } from "@/components/Pwa";
 import { IntakeToday } from "@/components/Safety";
 import { useHydrated, useStore } from "@/lib/store";
 import { expiryState, formatDate, formatTime, isoDate } from "@/lib/utils";
@@ -14,6 +26,7 @@ const ACTIONS: { href: string; label: string; hint: string; icon: LucideIcon }[]
   { href: "/assistant", label: "Ask a question", hint: "AI health assistant", icon: Bot },
   { href: "/hospitals", label: "Nearest hospital", hint: "Sorted by driving time", icon: Hospital },
   { href: "/records", label: "Certificates", hint: "Medical leave records", icon: FileText },
+  { href: "/lab", label: "Reuse a medicine", hint: "Other uses before you throw it", icon: FlaskConical },
   { href: "/disposal?tab=return", label: "Return medicines", hint: "Safe take-back", icon: Recycle },
 ];
 
@@ -21,7 +34,8 @@ export default function Home() {
   const hydrated = useHydrated();
   const [profile] = useStore("profile");
   const hour = new Date().getHours();
-  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  // The page is pre-built, so the time of day is only known once it's open in the browser.
+  const greeting = !hydrated ? "Hello" : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const first = profile.name.split(" ")[0];
 
   return (
@@ -48,6 +62,8 @@ export default function Home() {
           <Phone size={15} aria-hidden /> Emergency 112
         </a>
       </header>
+
+      <InstallCard dismissible />
 
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         <section aria-labelledby="next-dose">

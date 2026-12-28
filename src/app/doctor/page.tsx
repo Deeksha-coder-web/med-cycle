@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Lock, RefreshCw, Stethoscope } from "lucide-react";
 import { CertReviewForm, type Decision } from "@/components/CertReviewForm";
+import { MessageSetup } from "@/components/MessageSetup";
 import { Badge, Button, Card, Empty, Field, Input, Notice, PageHeader } from "@/components/ui";
 import type { CertRequest } from "@/lib/types";
 import { formatDate } from "@/lib/utils";
@@ -100,6 +101,8 @@ export default function DoctorPage() {
           </Notice>
         </div>
       )}
+
+      {certs && <MessageSetup pin={typeof window === "undefined" ? "" : (sessionStorage.getItem(PIN_KEY) ?? "")} />}
 
       <Card className="mb-6">
         <h2 className="mb-3 font-semibold">Your details (printed on every certificate you approve)</h2>

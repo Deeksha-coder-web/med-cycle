@@ -1,5 +1,7 @@
 "use client";
 
+import { Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import { BeforeExpiry } from "@/components/BeforeExpiry";
 import { PageHeader } from "@/components/ui";
 
@@ -9,9 +11,16 @@ export default function LabPage() {
       <PageHeader
         art="flask"
         title="Treatment lab"
-        subtitle="What else your logged medicines can be used for, everyday and in an emergency. Medicines you mark Not needed are researched automatically."
+        subtitle="Before you throw a medicine away: what else it can do, at home and in an emergency. Medicines you mark Not needed are researched automatically."
       />
-      <BeforeExpiry />
+      <Suspense>
+        <Lab />
+      </Suspense>
     </div>
   );
+}
+
+function Lab() {
+  const focus = useSearchParams().get("med") ?? undefined;
+  return <BeforeExpiry focus={focus} />;
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { planFor } from "@/lib/reuse";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Bot, Loader2, RotateCcw, Send } from "lucide-react";
 import { Button, Notice, PageHeader } from "@/components/ui";
@@ -41,8 +42,27 @@ export default function AssistantPage() {
       .filter((m) => m.status === "active")
       .map((m) => `${m.name}${m.strength ? " " + m.strength : ""}`)
       .join(", ");
+    // What Treatment lab says about each medicine they still have, so the assistant gives the same answer.
+    const reuse = medicines
+      .filter((m) => m.status !== "disposed")
+      .map((m) => {
+        const plan = planFor(m);
+        const found = m.research?.status === "done" ? m.research.uses.map((u) => `${u.title} (AI-researched)`) : [];
+        const uses = [...plan.uses.map((u) => `${u.case}: ${u.title} (${u.evidence} evidence)`), ...found];
+        const what = uses.length
+          ? uses.join("; ")
+          : plan.blockedBy
+            ? `return it: ${plan.blockedBy.reason}`
+            : m.research
+              ? "researched, nothing practical: return it"
+              : "not researched yet (marking it Not needed researches it)";
+        const ing = m.ingredients?.length ? ` [${m.ingredients.map((i) => i.name).join(", ")}]` : "";
+        return `- ${m.name}${ing}${m.status === "not-needed" ? " (not needed)" : ""}: ${what}`;
+      })
+      .join("\n");
     return [
       meds && `Current medicines: ${meds}`,
+      reuse && `Treatment lab results for their medicines (use these when they ask about other uses):\n${reuse}`,
       profile.allergies && `Allergies: ${profile.allergies}`,
       profile.conditions && `Conditions: ${profile.conditions}`,
     ]

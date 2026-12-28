@@ -1,12 +1,27 @@
 "use client";
 
-import { researchMedicine } from "@/lib/research";
+import { researchMedicine, withResearch } from "@/lib/research";
 import { planFor } from "@/lib/reuse";
 import { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertOctagon, Bell, BellOff, Pencil, Pill, Plus, Recycle, Route, Trash2, Undo2 } from "lucide-react";
+import {
+  AlertOctagon,
+  Bell,
+  BellOff,
+  FlaskConical,
+  Pencil,
+  Pill,
+  Plus,
+  Recycle,
+  Route,
+  Stethoscope,
+  Trash2,
+  Undo2,
+} from "lucide-react";
+import { CdscoCheck } from "@/components/CdscoCheck";
 import { DoseList } from "@/components/DoseList";
+import { Interactions, toInput } from "@/components/Interactions";
 import { emptyMedicine, MedicineForm } from "@/components/MedicineForm";
 import { BeforeYouBuy, IntakeToday, useSafety } from "@/components/Safety";
 import { Badge, Button, Card, Empty, Modal, Notice, PageHeader } from "@/components/ui";
@@ -38,6 +53,7 @@ function Medicines() {
   const [settings, setSettings] = useStore("settings");
   const [doses, setDoses] = useStore("doses");
   const [tab, setTab] = useState<MedStatus>("active");
+  const active = useMemo(() => medicines.filter((m) => m.status === "active"), [medicines]);
   const [editing, setEditing] = useState<Medicine | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -62,9 +78,13 @@ function Medicines() {
   function setStatus(id: string, status: MedStatus) {
     // Marking "not needed" starts research into other household uses (shown in Treatment lab).
     const med = medicines.find((m) => m.id === id);
+    if (status === "not-needed" && med && planFor(med).uses.length + (med.research?.uses.length ?? 0) > 0)
+      setNotice(`${med.name} moved to Not needed. Tap "Reuse it" to see what else it can do.`);
+    else if (status === "not-needed" && med && planFor(med).autoResearch && !med.research)
+      setNotice(`${med.name} moved to Not needed. Checking what else it can be used for…`);
     if (status === "not-needed" && med && !med.research && planFor(med).autoResearch) {
       researchMedicine(med).then((research) =>
-        setMedicines((prev) => prev.map((m) => (m.id === id ? { ...m, research } : m))),
+        setMedicines((prev) => prev.map((m) => (m.id === id ? withResearch(m, research) : m))),
       );
     }
     setMedicines((prev) =>
@@ -129,11 +149,17 @@ function Medicines() {
         title="Medicines"
         subtitle="Track what you have, when to take it, and when it expires."
         action={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={toggleReminders}>
               {hydrated && settings.remindersOn ? <Bell size={16} /> : <BellOff size={16} />}
               {hydrated && settings.remindersOn ? "Reminders on" : "Turn on reminders"}
             </Button>
+            <Link
+              href="/pharmacist"
+              className="inline-flex min-h-11 items-center gap-2 rounded-sm border border-slate-900 px-4 py-2.5 text-sm font-medium"
+            >
+              <Stethoscope size={16} /> Show to pharmacist
+            </Link>
             <Button onClick={() => router.push("/medicines?add=1")}>
               <Plus size={16} /> Add
             </Button>
@@ -159,6 +185,12 @@ function Medicines() {
           {hydrated && <IntakeToday />}
         </Card>
       </div>
+
+      {hydrated && active.length > 1 && (
+        <div className="mb-5 empty:hidden">
+          <Interactions meds={active.map(toInput)} title="Interactions" />
+        </div>
+      )}
 
       <Card className="mb-5">
         <h2 className="text-lg font-semibold">Before you buy</h2>
@@ -233,6 +265,41 @@ function ExpiryBadge({ expiry }: { expiry?: string }) {
   return <Badge tone="green">Exp {formatDate(expiry)}</Badge>;
 }
 
+/** Uses Treatment lab can show for this medicine; null while research is still running. */
+function reuseCount(med: Medicine): number | null {
+  const plan = planFor(med);
+  const expired = expiryState(med.expiry) === "expired";
+  const verified = plan.uses.filter((u) => !expired || u.afterExpiry.ok).length;
+  const researched = med.research?.status === "done" ? med.research.uses.length : 0;
+  if (!verified && !researched && med.status === "not-needed" && plan.autoResearch && !med.research) return null;
+  return verified + researched;
+}
+
+/** "Other uses" link into Treatment lab: the reuse ideas, one tap from every medicine. */
+function ReuseLink({ med }: { med: Medicine }) {
+  const n = reuseCount(med);
+  if (n === 0) return null;
+  const expired = expiryState(med.expiry) === "expired";
+  const plan = planFor(med);
+  const titles = [
+    ...plan.uses.filter((u) => !expired || u.afterExpiry.ok).sort((a) => (a.case === "emergency" ? -1 : 1)),
+    ...(med.research?.status === "done" ? med.research.uses : []),
+  ].map((u) => u.title);
+  return (
+    <Link
+      href={`/lab?med=${med.id}`}
+      className="mt-2 flex items-start gap-1.5 text-sm font-medium text-teal-800 underline-offset-2 hover:underline"
+    >
+      <FlaskConical size={14} className="mt-0.5 shrink-0" />
+      <span>
+        {n === null
+          ? "Finding other uses…"
+          : `${n > 1 ? "Other uses" : "Other use"}: ${titles[0]}${n > 1 ? ` (+${n - 1} more)` : ""}`}
+      </span>
+    </Link>
+  );
+}
+
 function MedicineCard({
   med,
   onEdit,
@@ -281,6 +348,8 @@ function MedicineCard({
           <AlertOctagon size={14} className="mt-px shrink-0" /> {a.title}
         </p>
       ))}
+      {med.status !== "disposed" && <ReuseLink med={med} />}
+      {med.status !== "disposed" && <CdscoCheck med={med} />}
       <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
         <Route size={13} />
         <span className="flex gap-0.5">
@@ -317,9 +386,22 @@ function MedicineCard({
         )}
         {med.status === "not-needed" && (
           <>
+            {reuseCount(med) !== 0 && (
+              <Link
+                href={`/lab?med=${med.id}`}
+                className="inline-flex items-center gap-2 rounded-sm bg-teal-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-800"
+              >
+                <FlaskConical size={14} /> Reuse it
+              </Link>
+            )}
             <Link
               href={`/disposal?med=${med.id}`}
-              className="inline-flex items-center gap-2 rounded-sm bg-teal-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-800"
+              className={cn(
+                "inline-flex items-center gap-2 rounded-sm px-3 py-1.5 text-sm font-medium",
+                reuseCount(med) !== 0
+                  ? "border border-slate-900 hover:bg-slate-100"
+                  : "bg-teal-700 text-white hover:bg-teal-800",
+              )}
             >
               <Recycle size={14} /> How to dispose
             </Link>

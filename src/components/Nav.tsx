@@ -113,7 +113,7 @@ export function Sidebar() {
 /** Mobile top bar: brand and settings. */
 export function TopBar() {
   return (
-    <header className="sticky top-0 z-[800] flex items-center justify-between border-b border-slate-900 bg-slate-50 px-4 py-2 md:hidden">
+    <header className="sticky top-0 z-[800] flex items-center justify-between border-b border-slate-900 bg-slate-50 px-4 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:hidden">
       <Link href="/">
         <Wordmark small />
       </Link>
