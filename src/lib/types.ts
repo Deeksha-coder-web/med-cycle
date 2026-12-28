@@ -66,6 +66,7 @@ export interface Profile {
   college: string;
   studentId: string;
   course: string;
+  phone: string;
   bloodGroup: string;
   allergies: string;
   conditions: string;

@@ -39,8 +39,10 @@ export default function PharmacistPage() {
         <p className="label-caption">For the pharmacist · {today}</p>
         <h1 className="mt-1 text-3xl">{profile.name || "Student"}</h1>
         <p className="mt-1 text-base">
-          {[profile.bloodGroup && `Blood group ${profile.bloodGroup}`, profile.college].filter(Boolean).join(" · ")}
+          {[profile.studentId && `USN ${profile.studentId}`, profile.college, profile.bloodGroup && `Blood group ${profile.bloodGroup}`].filter(Boolean).join(" · ")}
         </p>
+        {profile.phone && <p className="mt-1 text-sm text-slate-700">Phone: {profile.phone}</p>}
+        {profile.conditions && <p className="mt-2 rounded-sm bg-amber-50 px-3 py-2 text-base text-amber-950">Chronic conditions: {profile.conditions}</p>}
         <p className="mt-3 rounded-sm bg-red-50 px-3 py-2 text-lg font-semibold text-red-900">
           Allergies: {profile.allergies?.trim() || "not recorded in the app (please ask me)"}
         </p>

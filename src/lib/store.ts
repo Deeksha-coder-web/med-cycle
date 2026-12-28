@@ -20,6 +20,7 @@ const DEFAULTS = {
     college: "",
     studentId: "",
     course: "",
+    phone: "",
     bloodGroup: "",
     allergies: "",
     conditions: "",

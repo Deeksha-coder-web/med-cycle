@@ -210,7 +210,7 @@ function RequestForm({ onDone }: { onDone: (note: { id: string; tone: "teal" | "
   const [doctors, setDoctors] = useState<DoctorOption[] | null>(null);
   const [doctorId, setDoctorId] = useState("");
   const [email, setEmail] = useState("");
-  const [whatsapp, setWhatsapp] = useState("");
+  const [whatsapp, setWhatsapp] = useState(profile.phone || "");
   useEffect(() => {
     let live = true;
     fetch("/api/certs?doctors=1")
@@ -302,7 +302,7 @@ function RequestForm({ onDone }: { onDone: (note: { id: string; tone: "teal" | "
         userId: who().userId,
         doctorId: route === "health-centre" ? doctorId : undefined,
         image: usesRx ? photo?.dataUrl : undefined,
-        studentContact: { email, whatsapp },
+        studentContact: { email, whatsapp: whatsapp || profile.phone },
         student: { name: profile.name, usn: profile.studentId, course: profile.course, college: profile.college },
         complaint,
         since: since || undefined,

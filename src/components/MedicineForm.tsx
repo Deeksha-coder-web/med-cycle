@@ -43,10 +43,13 @@ export function MedicineForm({
   initial,
   onSave,
   onCancel,
+  scanOnly = false,
 }: {
   initial: Medicine;
   onSave: (m: Medicine) => void;
   onCancel: () => void;
+  /** Pack scanning is intentionally a catalogue entry, not a prescription schedule. */
+  scanOnly?: boolean;
 }) {
   const [m, setM] = useState<Medicine>(initial);
   const [barcodes, setBarcodes] = useStore("barcodes");
@@ -238,7 +241,7 @@ export function MedicineForm({
             ))}
           </Select>
         </Field>
-        <Field label="Type">
+        {!scanOnly && <Field label="Type">
           <Select value={m.category} onChange={(e) => update({ category: e.target.value as MedCategory })}>
             {CATEGORIES.map((c) => (
               <option key={c.value} value={c.value}>
@@ -246,7 +249,7 @@ export function MedicineForm({
               </option>
             ))}
           </Select>
-        </Field>
+        </Field>}
         <Field
           label="Expiry date"
           hint='If the pack only says a month (e.g. "08/2027"), pick the last day of that month.'
@@ -256,7 +259,7 @@ export function MedicineForm({
         <Field label="Manufacturer">
           <Input value={m.manufacturer ?? ""} onChange={(e) => update({ manufacturer: e.target.value || undefined })} />
         </Field>
-        <Field label="Packaging material" hint="Unknown by default. Recycling acceptance depends on your local collector.">
+        {!scanOnly && <Field label="Packaging material" hint="Unknown by default. Recycling acceptance depends on your local collector.">
           <Select value={m.packagingMaterial ?? "unknown"} onChange={(e) => update({ packagingMaterial: e.target.value as Medicine["packagingMaterial"] })}>
             <option value="unknown">Unknown / not checked</option>
             <option value="aluminium-blister">Aluminium blister</option>
@@ -267,8 +270,8 @@ export function MedicineForm({
             <option value="paper-leaflet">Paper leaflet</option>
             <option value="other">Other</option>
           </Select>
-        </Field>
-        <Field label="Quantity left">
+        </Field>}
+        {!scanOnly && <Field label="Quantity left">
           <Input
             type="number"
             min={0}
@@ -276,8 +279,8 @@ export function MedicineForm({
             onChange={(e) => update({ quantity: e.target.value === "" ? undefined : Number(e.target.value) })}
             placeholder="e.g. 10"
           />
-        </Field>
-        <Field label="Tablets per dose" hint="Used to add up your daily intake.">
+        </Field>}
+        {!scanOnly && <Field label="Tablets per dose" hint="Used to add up your daily intake.">
           <Input
             type="number"
             min={0.5}
@@ -285,10 +288,10 @@ export function MedicineForm({
             value={m.unitsPerDose ?? 1}
             onChange={(e) => update({ unitsPerDose: Number(e.target.value) || 1 })}
           />
-        </Field>
+        </Field>}
       </div>
 
-      <div className="space-y-3 rounded-sm p-3 ring-1 ring-slate-200">
+      {!scanOnly && <div className="space-y-3 rounded-sm p-3 ring-1 ring-slate-200">
         <div>
           <p className="text-sm font-medium text-slate-700">What&apos;s in it</p>
           <p className="mb-2 text-xs text-slate-500">
@@ -303,9 +306,9 @@ export function MedicineForm({
           />
         </div>
         <WarningList warnings={warnings} />
-      </div>
+      </div>}
 
-      <div>
+      {!scanOnly && <div>
         <p className="mb-1 text-sm font-medium text-slate-700">Dose times</p>
         <p className="mb-2 text-xs text-slate-500">Leave empty if you only take it when needed (SOS).</p>
         <div className="flex flex-wrap items-center gap-2">
@@ -332,9 +335,9 @@ export function MedicineForm({
             <Plus size={14} /> Add time
           </Button>
         </div>
-      </div>
+      </div>}
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      {!scanOnly && <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Start date">
           <Input
             type="date"
@@ -349,15 +352,15 @@ export function MedicineForm({
             onChange={(e) => update({ endDate: e.target.value || undefined })}
           />
         </Field>
-      </div>
-      <Field label="Instructions">
+      </div>}
+      {!scanOnly && <Field label="Instructions">
         <Textarea
           rows={2}
           value={m.instructions ?? ""}
           onChange={(e) => update({ instructions: e.target.value })}
           placeholder="e.g. After food"
         />
-      </Field>
+      </Field>}
       <Field label="Batch number">
         <Input value={m.batch ?? ""} onChange={(e) => update({ batch: e.target.value })} />
       </Field>
@@ -367,7 +370,7 @@ export function MedicineForm({
         <Button type="button" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit">{isNew ? "Add medicine" : "Save changes"}</Button>
+        <Button type="submit">{scanOnly ? "Save to med kit" : isNew ? "Add medicine" : "Save changes"}</Button>
       </div>
     </form>
   );

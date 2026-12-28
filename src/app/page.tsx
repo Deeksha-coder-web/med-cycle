@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, Bell, Bot, FileText, FlaskConical, Hospital, Phone, Pill, Recycle, ScrollText, Search, type LucideIcon } from "lucide-react";
+import { ArrowRight, Bell, Bot, FileText, FlaskConical, Hospital, Phone, Pill, Recycle, ScrollText, Search, ScanLine, type LucideIcon } from "lucide-react";
 import { Art } from "@/components/art/Art";
 import { DoseList, useTodayDoses } from "@/components/DoseList";
 import { PharmacyLabel } from "@/components/PharmacyLabel";
@@ -14,7 +14,7 @@ import { expiryState, formatDate, formatTime, isoDate } from "@/lib/utils";
 
 const ACTIONS: { href: string; label: string; hint: string; icon: LucideIcon }[] = [
   { href: "/prescriptions", label: "Upload prescriptions", hint: "Read, schedule and remind", icon: ScrollText },
-  { href: "/medicines?add=1", label: "Add a medicine", hint: "Scan a pack or type it in", icon: Pill },
+  { href: "/medicines?add=1&scan=pack", label: "Scan a medicine pack", hint: "Read visible pack details into your med kit", icon: Pill },
   { href: "/assistant", label: "Ask a question", hint: "AI health assistant", icon: Bot },
   { href: "/hospitals", label: "Nearest hospital", hint: "Sorted by driving time", icon: Hospital },
   { href: "/records", label: "Certificates", hint: "Medical leave records", icon: FileText },
@@ -62,16 +62,34 @@ export default function Home() {
         <button className="rounded-full bg-slate-100 px-4 py-2 text-xs font-bold text-slate-700">Search</button>
       </form>
 
-      <section className="soft-card soft-card--mint relative grid overflow-hidden p-6 sm:grid-cols-[1fr_auto] sm:items-center sm:p-9" aria-labelledby="scan-medicine">
-        <div className="relative z-10 max-w-xl">
-          <p className="mb-2 text-sm font-bold text-[#347650]">YOUR MEDICINE, UNDERSTOOD</p>
-          <h2 id="scan-medicine" className="text-3xl font-bold tracking-tight text-[#2D3142] sm:text-4xl">Scan or Check Medicine</h2>
-          <p className="mt-3 max-w-lg text-slate-600">Find the safest next step for your medicines and prescriptions.</p>
-          <Link href="/prescriptions" className="soft-pill mt-6 inline-flex min-h-12 items-center gap-2 bg-[#B7E4C7] px-6 font-bold text-[#1B4332] shadow-sm transition hover:-translate-y-0.5">
-            <ScrollText size={18} aria-hidden /> Scan Medicine <ArrowRight size={17} aria-hidden />
+      <section aria-labelledby="scan-options">
+        <div className="mb-3 flex items-end justify-between gap-3">
+          <div>
+            <p className="mb-1 text-sm font-bold text-[#347650]">YOUR MEDICINE, UNDERSTOOD</p>
+            <h2 id="scan-options" className="text-2xl font-bold tracking-tight text-[#2D3142] sm:text-3xl">What would you like to scan?</h2>
+          </div>
+          <Art name="shield" size={62} className="hidden sm:block" title="Medicine safety character" />
+        </div>
+        <div className="grid gap-4 md:grid-cols-2">
+          <Link href="/prescriptions" className="soft-card soft-card--mint group flex min-h-48 items-center justify-between gap-4 p-6 transition hover:-translate-y-1" aria-label="Scan a prescription">
+            <div>
+              <span className="mb-3 inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/80 text-[#1B4332]"><ScrollText size={22} /></span>
+              <h3 className="text-xl font-bold text-[#1B4332]">Scan prescription</h3>
+              <p className="mt-2 max-w-sm text-sm text-slate-600">Read dosage, frequency, timings and instructions, then add the schedule to your med kit.</p>
+              <span className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-[#1B4332]">Open prescription scanner <ArrowRight size={16} /></span>
+            </div>
+            <Art name="shield" size={82} className="shrink-0" title="Prescription scanner" />
+          </Link>
+          <Link href="/medicines?add=1&scan=pack" className="soft-card soft-card--lavender group flex min-h-48 items-center justify-between gap-4 p-6 transition hover:-translate-y-1" aria-label="Scan a medicine pack">
+            <div>
+              <span className="mb-3 inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/80 text-[#3C096C]"><ScanLine size={22} /></span>
+              <h3 className="text-xl font-bold text-[#3C096C]">Scan medicine pack</h3>
+              <p className="mt-2 max-w-sm text-sm text-slate-600">Read the name and visible pack details only, then save the medicine directly to your med kit.</p>
+              <span className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-[#3C096C]">Open medicine scanner <ArrowRight size={16} /></span>
+            </div>
+            <Art name="pill" size={82} className="shrink-0" title="Medicine pack scanner" />
           </Link>
         </div>
-        <Art name="shield" size={150} className="mx-auto mt-4 h-32 w-32 drop-shadow sm:mt-0 sm:h-40 sm:w-40" title="Medicine safety character" />
       </section>
 
       <section className="grid gap-4 sm:grid-cols-2" aria-label="Explore MedCycle">

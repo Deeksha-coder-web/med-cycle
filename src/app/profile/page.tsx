@@ -76,6 +76,14 @@ function ProfileForm({
                   placeholder="e.g. B.E. CSE, 3rd semester"
                 />
               </Field>
+              <Field label="Phone number">
+                <Input
+                  type="tel"
+                  value={p.phone}
+                  onChange={(e) => up({ phone: e.target.value })}
+                  placeholder="10-digit mobile"
+                />
+              </Field>
               <Field label="Hostel / block" hint="Used for pickups and the hostel challenge.">
                 <Input
                   value={p.hostel}
@@ -142,6 +150,7 @@ function ProfileForm({
             </p>
             <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
               <CardItem label="Blood group" value={p.bloodGroup || "—"} />
+              <CardItem label="Phone" value={p.phone || "—"} />
               <CardItem
                 label="Emergency contact"
                 value={p.emergencyPhone ? `${p.emergencyName || "Contact"}\n${p.emergencyPhone}` : "—"}

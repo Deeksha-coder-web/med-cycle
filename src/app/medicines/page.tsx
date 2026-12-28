@@ -44,6 +44,7 @@ function Medicines() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const adding = params.get("add") === "1";
+  const scanOnly = adding && params.get("scan") === "pack";
   const search = params.get("search")?.trim() ?? "";
   // A fresh draft each time the add form opens (the URL drives it so Home can link here).
   const draft = useMemo(() => (adding ? emptyMedicine() : null), [adding]);
@@ -143,8 +144,11 @@ function Medicines() {
             <Link href="/pharmacist" className="inline-flex min-h-11 items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold">
               <Stethoscope size={16} /> Show to pharmacist
             </Link>
+            <Button variant="secondary" onClick={() => router.push("/medicines?add=1&scan=pack")}>
+              <Pill size={16} /> Scan pack
+            </Button>
             <Button onClick={() => router.push("/medicines?add=1")}>
-              <Plus size={16} /> Add
+              <Plus size={16} /> Add manually
             </Button>
           </div>
         }
@@ -240,8 +244,8 @@ function Medicines() {
         </div>
       )}
 
-      <Modal open={!!formMed} onClose={close} title={editing ? "Edit medicine" : "Add medicine"}>
-        {formMed && <MedicineForm key={formMed.id} initial={formMed} onSave={save} onCancel={close} />}
+      <Modal open={!!formMed} onClose={close} title={editing ? "Edit medicine" : scanOnly ? "Scan medicine pack" : "Add medicine"}>
+        {formMed && <MedicineForm key={formMed.id} initial={formMed} onSave={save} onCancel={close} scanOnly={scanOnly} />}
       </Modal>
     </div>
   );
