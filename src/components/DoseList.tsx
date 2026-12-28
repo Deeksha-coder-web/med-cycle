@@ -33,13 +33,13 @@ export function DoseList() {
   const { slots, toggle } = useTodayDoses();
 
   if (!slots.length) {
-    return <p className="py-2 text-sm text-slate-500">No doses scheduled for today.</p>;
+    return <p className="rounded-2xl bg-slate-50 px-4 py-5 text-sm text-slate-500">No doses scheduled for today.</p>;
   }
 
   return (
-    <ul className="border-t border-slate-900">
+    <ul className="space-y-2">
       {slots.map((s) => (
-        <li key={s.key} className="flex items-center gap-3 border-b border-dashed border-slate-300 py-2.5">
+        <li key={s.key} className={cn("flex items-center gap-3 rounded-2xl bg-slate-50 px-3 py-3 transition", s.taken && "bg-[#E6F4EA]/70")}>
           <span className={cn("w-16 shrink-0 font-mono text-xs", s.overdue ? "text-red-700" : "text-slate-500")}>
             {formatTime(s.time)}
           </span>
@@ -60,7 +60,7 @@ export function DoseList() {
             aria-label={s.taken ? `Mark ${s.med.name} as not taken` : `Mark ${s.med.name} as taken`}
             aria-pressed={s.taken}
             className={cn(
-              "flex h-7 w-7 shrink-0 items-center justify-center border-[1.5px] transition-colors",
+              "flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-[1.5px] transition-colors",
               s.taken
                 ? "border-slate-900 bg-slate-900 text-white"
                 : "border-slate-400 text-transparent hover:border-slate-900",

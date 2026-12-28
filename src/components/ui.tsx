@@ -10,6 +10,7 @@ import {
 } from "react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Art, type ArtName } from "@/components/art/Art";
 
 type Variant = "primary" | "secondary" | "danger" | "ghost";
 
@@ -67,21 +68,24 @@ export function PageHeader({
   subtitle,
   action,
   eyebrow,
+  art,
 }: {
   title: string;
   subtitle?: string;
   action?: ReactNode;
   /** Small monospace caption above the title. */
   eyebrow?: string;
-  /** Kept for older call sites; no longer drawn. */
-  art?: string;
+  art?: ArtName;
 }) {
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-3 pb-1">
-      <div>
+      <div className="flex items-center gap-3">
+        {art && <Art name={art} size={58} className="hidden shrink-0 sm:block" title={`${title} illustration`} />}
+        <div>
         {eyebrow && <p className="label-caption mb-1">{eyebrow}</p>}
         <h1 className="text-3xl text-slate-900 sm:text-4xl">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-slate-600 sm:text-base">{subtitle}</p>}
+        </div>
       </div>
       {action}
     </div>
@@ -148,7 +152,7 @@ export function Notice({
     slate: "border-slate-500 bg-slate-100 text-slate-800",
   };
   return (
-    <div role={tone === "red" ? "alert" : undefined} className={cn("border-l-4 p-3 text-sm", tones[tone])}>
+    <div role={tone === "red" ? "alert" : undefined} className={cn("rounded-2xl border-l-4 p-3 text-sm shadow-sm", tones[tone])}>
       {children}
     </div>
   );
@@ -156,7 +160,7 @@ export function Notice({
 
 export function Empty({ icon, title, children }: { icon: ReactNode; title: string; children?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center rounded-sm border border-dashed border-slate-400 px-6 py-10 text-center">
+    <div className="soft-card flex flex-col items-center border border-dashed border-slate-300 px-6 py-10 text-center">
       <div className="mb-3 text-slate-500">{icon}</div>
       <p className="font-serif text-lg font-semibold text-slate-900">{title}</p>
       {children && <div className="mt-1 text-sm text-slate-600">{children}</div>}

@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Mono, Plus_Jakarta_Sans, Source_Serif_4 } from "next/font/google";
+import { IBM_Plex_Mono, IBM_Plex_Sans, Source_Serif_4 } from "next/font/google";
 import "leaflet/dist/leaflet.css";
 import "./globals.css";
 import { Appearance, APPEARANCE_SCRIPT } from "@/components/Appearance";
@@ -9,7 +9,7 @@ import { Reminders } from "@/components/Reminders";
 import { INSTALL_CAPTURE_SCRIPT } from "@/lib/pwa";
 import { Sync } from "@/components/Sync";
 
-const sans = Plus_Jakarta_Sans({ variable: "--font-plex-sans", weight: ["400", "500", "600", "700"], subsets: ["latin"] });
+const sans = IBM_Plex_Sans({ variable: "--font-plex-sans", weight: ["400", "500", "600"], subsets: ["latin"] });
 const serif = Source_Serif_4({ variable: "--font-source-serif", subsets: ["latin"] });
 const mono = IBM_Plex_Mono({ variable: "--font-plex-mono", weight: ["400", "500"], subsets: ["latin"] });
 

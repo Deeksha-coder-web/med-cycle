@@ -56,7 +56,7 @@ export function BeforeExpiry({ focus }: { focus?: string }) {
 
   if (hydrated && list.length === 0) {
     return (
-      <p className="border border-dashed border-slate-400 p-5 text-sm text-slate-600">
+      <p className="soft-card border border-dashed border-slate-300 p-5 text-sm text-slate-600">
         Log a medicine{" "}
         <Link href="/medicines?add=1" className="font-medium underline">
           by hand
@@ -110,12 +110,12 @@ function MedCard({
   const blockedByExpiry = plan.uses.filter((u) => expired && !u.afterExpiry.ok);
   const everyday = usable.filter((u) => u.case === "everyday");
   const emergency = usable.filter((u) => u.case === "emergency");
-  // Legacy model-generated reuse suggestions are intentionally never displayed.
+  // Model-generated reuse suggestions are intentionally never displayed; only reviewed profiles are shown.
   const ai: AiUse[] = [];
   const hasAny = usable.length + ai.length > 0;
 
   return (
-    <li ref={ref} className={cn("scroll-mt-4 border-2 border-slate-900 bg-white", focused && "ring-4 ring-teal-600")}>
+    <li ref={ref} className={cn("soft-card scroll-mt-4 bg-white", focused && "ring-4 ring-teal-600")}>
       <button
         onClick={() => setOpen((o) => !o)}
         className="flex w-full flex-wrap items-center justify-between gap-2 p-3 text-left"
@@ -140,7 +140,7 @@ function MedCard({
       </button>
 
       {open && (
-        <div className="space-y-4 border-t-2 border-slate-900 p-3">
+        <div className="space-y-4 border-t border-slate-200 p-4">
           {emergency.length > 0 && <Group title="In an emergency" uses={emergency} emergency />}
           {everyday.length > 0 && <Group title="Everyday" uses={everyday} />}
           {blockedByExpiry.map((u) => (

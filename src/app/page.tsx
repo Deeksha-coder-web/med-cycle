@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, Bot, FileText, FlaskConical, Hospital, Phone, Pill, Recycle, ScrollText, Search, type LucideIcon } from "lucide-react";
+import { ArrowRight, Bell, Bot, FileText, FlaskConical, Hospital, Phone, Pill, Recycle, ScrollText, Search, type LucideIcon } from "lucide-react";
 import { Art } from "@/components/art/Art";
 import { DoseList, useTodayDoses } from "@/components/DoseList";
 import { PharmacyLabel } from "@/components/PharmacyLabel";
 import { InstallCard } from "@/components/Pwa";
 import { IntakeToday } from "@/components/Safety";
+import { Button } from "@/components/ui";
+import { adherence } from "@/lib/doses";
 import { useHydrated, useStore } from "@/lib/store";
 import { expiryState, formatDate, formatTime, isoDate } from "@/lib/utils";
 
@@ -83,6 +85,8 @@ export default function Home() {
         </Link>
       </section>
 
+      <ReminderCard />
+
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         <section aria-labelledby="next-dose">
           <h2 id="next-dose" className="label-caption mb-2">
@@ -135,6 +139,46 @@ export default function Home() {
         </ul>
       </section>
     </div>
+  );
+}
+
+function ReminderCard() {
+  const hydrated = useHydrated();
+  const [settings, setSettings] = useStore("settings");
+  const [medicines] = useStore("medicines");
+  const [doses] = useStore("doses");
+  const { slots } = useTodayDoses();
+  const next = slots.find((slot) => !slot.taken);
+  const rate = hydrated ? adherence(medicines, doses, 7) : null;
+
+  async function toggle() {
+    if (settings.remindersOn) {
+      setSettings({ ...settings, remindersOn: false });
+      return;
+    }
+    if (typeof Notification !== "undefined") {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") return;
+    }
+    setSettings({ ...settings, remindersOn: true });
+  }
+
+  return (
+    <section className="soft-card soft-card--sky flex flex-wrap items-center justify-between gap-4 p-5" aria-labelledby="reminder-card-title">
+      <div className="flex items-center gap-3">
+        <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-[#347650] shadow-sm"><Bell size={22} aria-hidden /></span>
+        <div>
+          <h2 id="reminder-card-title" className="text-lg font-bold">Medicine reminders</h2>
+          <p className="text-sm text-slate-600">
+            {next ? `Next: ${next.med.name} at ${formatTime(next.time)}` : slots.length ? "All today’s doses are recorded" : "Add exact times to start a schedule"}
+            {rate !== null && ` · ${rate}% taken this week`}
+          </p>
+        </div>
+      </div>
+      <Button size="sm" variant={settings.remindersOn ? "secondary" : "primary"} onClick={toggle}>
+        <Bell size={15} aria-hidden /> {settings.remindersOn ? "Reminders on" : "Turn on reminders"}
+      </Button>
+    </section>
   );
 }
 

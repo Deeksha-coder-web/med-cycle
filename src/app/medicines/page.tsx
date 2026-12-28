@@ -260,7 +260,7 @@ function reuseCount(med: Medicine): number | null {
   const expired = expiryState(med.expiry) === "expired";
   const verified = plan.uses.filter((u) => !expired || u.afterExpiry.ok).length;
   const researched = med.research?.status === "done" ? med.research.uses.length : 0;
-  if (!verified && !researched && med.status === "not-needed" && plan.autoResearch && !med.research) return null;
+  if (!verified && !researched && plan.researchable.length > 0 && !med.research) return null;
   return verified + researched;
 }
 
@@ -276,7 +276,7 @@ function ReuseLink({ med }: { med: Medicine }) {
   return (
     <Link href={`/lab?med=${med.id}`} className="mt-2 flex items-start gap-1.5 text-sm font-medium text-teal-800 underline-offset-2 hover:underline">
       <FlaskConical size={14} className="mt-0.5 shrink-0" />
-      <span>{n === null ? "Finding other uses…" : `${n > 1 ? "Other uses" : "Other use"}: ${titles[0]}${n > 1 ? ` (+${n - 1} more)` : ""}`}</span>
+      <span>{n === null ? (plan.autoResearch ? "Finding other uses…" : "Research reuse evidence") : `${n > 1 ? "Other uses" : "Other use"}: ${titles[0]}${n > 1 ? ` (+${n - 1} more)` : ""}`}</span>
     </Link>
   );
 }
@@ -300,7 +300,7 @@ function MedicineCard({
   );
   const stage = stageOf(med);
   return (
-    <Card className={cn("ring-2 ring-slate-900", expired && med.status === "active" && "ring-red-700")}>
+    <Card className={cn(expired && med.status === "active" && "ring-2 ring-red-200")}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="truncate font-serif text-2xl font-semibold leading-tight text-slate-900">{med.name}</p>
@@ -310,7 +310,7 @@ function MedicineCard({
         </div>
         <ExpiryBadge expiry={med.expiry} />
       </div>
-      <div className="my-3 border-t-2 border-slate-900" />
+      <div className="my-3 border-t border-slate-200" />
       <p className="font-mono text-sm uppercase tracking-wide text-slate-900">
         {med.times.length ? med.times.map(formatTime).join(", ") : med.frequency ? `${med.frequency} · no clock reminders` : "No clock reminders / as needed"}
         {med.endDate && ` · until ${formatDate(med.endDate)}`}

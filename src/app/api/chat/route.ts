@@ -1,5 +1,5 @@
 import { assistantReuseRules } from "@/lib/reuse";
-import { errorMessage, generateStream, getGemini, missingKeyResponse } from "@/lib/gemini";
+import { errorMessage, generateStream, getGemini } from "@/lib/gemini";
 
 const BASE_PROMPT = `You are MedCycle Assistant, a health information helper for college students in India, built into the MedCycle app.
 
@@ -28,9 +28,6 @@ interface ChatMessage {
 }
 
 export async function POST(req: Request) {
-  const ai = getGemini();
-  if (!ai) return missingKeyResponse();
-
   const { messages, context } = (await req.json()) as {
     messages: ChatMessage[];
     context?: string;
@@ -38,6 +35,9 @@ export async function POST(req: Request) {
   if (!Array.isArray(messages) || messages.length === 0) {
     return Response.json({ error: "No message sent." }, { status: 400 });
   }
+
+  const ai = getGemini();
+  if (!ai) return localAssistantResponse(messages[messages.length - 1]?.text ?? "");
 
   const system = context
     ? `${SYSTEM_PROMPT}\n\nThe student chose to share this about themselves:\n${context}`
@@ -69,6 +69,26 @@ export async function POST(req: Request) {
       headers: { "Content-Type": "text/plain; charset=utf-8" },
     });
   } catch (err) {
-    return Response.json({ error: errorMessage(err) }, { status: 502 });
+    console.warn("[assistant] Gemini unavailable; using local guidance", errorMessage(err));
+    return localAssistantResponse(messages[messages.length - 1]?.text ?? "");
   }
+}
+
+/** Keeps the assistant useful when Gemini is unreachable. This is deterministic guidance, not a model response. */
+function localAssistantResponse(question: string) {
+  const q = question.toLowerCase();
+  let answer = "I can still help with the basics while the online assistant is unavailable. For a medicine-specific decision, check the pack and ask a pharmacist or doctor.";
+  if (/1\s*[-–]\s*0\s*[-–]\s*1|dose|frequency|after food|before food/.test(q)) {
+    answer = "A notation such as 1-0-1 usually means one dose in the morning, none at midday, and one dose at night. It does not create exact clock times. Follow the prescriber’s written instructions and ask a pharmacist if the writing is unclear.";
+  } else if (/dispose|throw|expired|old medicine|return/.test(q)) {
+    answer = "Keep the medicine sealed and away from children and animals. Use MedCycle’s verified Return medicines flow or ask a pharmacist about the local take-back option. Do not flush it or put it in household waste unless local authority guidance specifically says so.";
+  } else if (/side effect|reaction|allerg|rash|breath|chest pain|overdose|poison/.test(q)) {
+    answer = "For trouble breathing, facial swelling, chest pain, fainting, suspected overdose or poisoning, call 112 or 108 now. For other side effects, do not change the dose yourself; contact a doctor or pharmacist with the medicine pack.";
+  } else if (/reminder|schedule|alarm|take.*medicine/.test(q)) {
+    answer = "Open My Med Kit, edit the medicine, and add the exact reminder times written by your prescriber. Then enable Dose reminders in Settings. MedCycle only creates reminders from times you explicitly enter.";
+  }
+  return new Response(answer, {
+    status: 200,
+    headers: { "Content-Type": "text/plain; charset=utf-8", "X-MedCycle-Assistant": "local-guidance" },
+  });
 }

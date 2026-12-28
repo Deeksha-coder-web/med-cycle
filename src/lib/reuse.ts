@@ -92,6 +92,8 @@ export interface Profile {
   match: RegExp;
   /** Other ingredients that may be present. Anything else means this profile doesn't apply. */
   alsoAllowed?: RegExp;
+  /** Optional ingredient requirement for combination products. */
+  requires?: RegExp;
   /** Medicine forms this applies to. Undefined = any. */
   forms?: string[];
   uses: Use[];
@@ -760,21 +762,49 @@ export interface Plan {
 
 type MedLike = { name: string; form?: string; category?: string; ingredients?: { name: string }[] };
 
+const ingredientNames = (m: MedLike) => (m.ingredients?.length ? m.ingredients.map((i) => i.name) : [m.name]);
+
 /** Decide what a logged medicine can be used for. */
 export function planFor(m: MedLike): Plan {
-  void m;
-  void LEGACY_UNVERIFIED_PROFILES;
-  void LIMITS;
-  void HAZARDS;
-  return {
-    uses: [],
-    limits: [],
-    hazards: [],
-    researchable: [],
-    autoResearch: false,
-    note: "No verified non-medical application is currently available for this formulation.",
-  };
-
+  const names = ingredientNames(m);
+  const text = [...names, m.name].join(" ");
+  const limits = LIMITS.filter((limit) => limit.match.test(text));
+  if (!limits.length) {
+    const byCategory = LIMITS.find((limit) => limit.category && limit.category === m.category && limit.blocks === "all");
+    if (byCategory) limits.push(byCategory);
+  }
+  const blockedBy = limits.find((limit) => limit.blocks === "all");
+  const hazards = HAZARDS.filter((hazard) => hazard.match.test(text)).map((hazard) => hazard.text);
+  const blockedPurposes = new Set(limits.flatMap((limit) => (limit.blocks === "all" ? PURPOSES : limit.blocks)));
+  const researchable = blockedBy ? [] : PURPOSES.filter((purpose) => !blockedPurposes.has(purpose));
+  let profile: Profile | undefined;
+  let note: string | undefined;
+  for (const candidate of LEGACY_UNVERIFIED_PROFILES) {
+    // Finished vitamin C products have unknown coatings, sweeteners and concentrations; keep them return-only.
+    if (candidate.id === "vitc") continue;
+    if (!names.some((name) => candidate.match.test(name)) && !candidate.match.test(m.name)) continue;
+    const extras = m.ingredients?.length
+      ? names.filter((name) => !candidate.match.test(name) && !(candidate.alsoAllowed?.test(name) ?? false))
+      : [];
+    if (extras.length) continue;
+    if (candidate.requires && m.ingredients?.length && !names.some((name) => candidate.requires!.test(name)) && !candidate.requires.test(m.name)) continue;
+    if (candidate.forms && m.form && !candidate.forms.includes(m.form)) {
+      note = `Its evidence-backed use needs ${candidate.forms.includes("drops") ? "the liquid" : "tablets or capsules"}, not this ${m.form}.`;
+      break;
+    }
+    profile = candidate;
+    break;
+  }
+  const uses = profile?.uses ?? [];
+  const verifiedPurposes = new Set<string>(uses.map((use) => use.purpose ?? ""));
+  for (let i = limits.length - 1; i >= 0; i--) {
+    const blocked = limits[i].blocks;
+    if (blocked !== "all" && blocked.every((purpose) => verifiedPurposes.has(purpose))) limits.splice(i, 1);
+  }
+  if (!uses.length && blockedBy) note = blockedBy.reason;
+  else if (!uses.length && !note && limits.length) note = limits.map((limit) => limit.reason).join(" ");
+  // Research is always an explicit user action; never start model research just because a medicine was moved.
+  return { uses, profile, limits, blockedBy, hazards, researchable, autoResearch: false, note };
 }
 
 /** Result of AI research on a medicine, stored on the medicine. */
@@ -800,8 +830,9 @@ export interface Research {
 
 /** Compact version of the rules for the AI assistant's system prompt. */
 export function assistantReuseRules() {
-  void LEGACY_UNVERIFIED_PROFILES;
-  void LIMITS;
-  void HAZARDS;
-  return `Do not suggest using any medicine for household cleaning, utensils, rust removal, plants, animals, people, or any other non-medical purpose. A chemical's industrial use or a PubChem record is not evidence that a finished medicine formulation is safe or effective for reuse. Do not give DIY steps, quantities, concentrations, or preparation instructions. For expired or unused medicines, advise the user to follow local pharmacy/collection guidance and the CDSCO disposal guidance.`;
+  const verified = LEGACY_UNVERIFIED_PROFILES.map((profile) =>
+    `- ${profile.product}: ${profile.uses.map((use) => `${use.title} (${use.evidence} evidence). ${use.when} ${use.cautions.join(" ")}`).join(" ")}`,
+  ).join("\n");
+  const limits = LIMITS.map((limit) => `- ${limit.label}: ${limit.blocks === "all" ? "no use outside the body" : `not for ${limit.blocks.join(", ")} use`}. ${limit.reason}`).join("\n");
+  return `Reuse guidance is evidence-labelled information, never a declaration that a medicine is safe to reuse. Never suggest giving prescription medicine to another person. Never invent uses, concentrations or steps. Only discuss these reviewed examples when the exact formulation matches:\n${verified}\nSafety limits:\n${limits}\nFor anything else, say that no verified reuse suggestion is available and recommend an authorized take-back or pharmacist. Always mention the evidence level and tell the student to check the original pack and local guidance.`;
 }

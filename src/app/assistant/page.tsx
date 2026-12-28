@@ -111,7 +111,7 @@ export default function AssistantPage() {
       <PageHeader
         art="robot"
         title="AI health assistant"
-        subtitle="Ask about medicines, symptoms, disposal or certificates. Powered by Google Gemini."
+        subtitle="Ask about medicines, symptoms, disposal or certificates. Gemini is used when available; local guidance keeps basics working when it is not."
         action={
           messages.length > 0 && (
             <Button variant="ghost" size="sm" onClick={() => setMessages([])}>
@@ -121,7 +121,7 @@ export default function AssistantPage() {
         }
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto rounded-sm bg-white p-4 ring-1 ring-slate-200">
+      <div className="soft-card min-h-0 flex-1 overflow-y-auto bg-white p-4">
         {messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center text-center">
             <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-slate-900 text-slate-900">
@@ -136,7 +136,7 @@ export default function AssistantPage() {
                 <button
                   key={s}
                   onClick={() => send(s)}
-                  className="rounded-sm px-3 py-2 text-left text-sm text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50 hover:ring-teal-400"
+                  className="rounded-2xl bg-[#F3E8FD] px-3 py-3 text-left text-sm text-slate-700 transition hover:-translate-y-px hover:shadow-sm"
                 >
                   {s}
                 </button>
@@ -149,8 +149,8 @@ export default function AssistantPage() {
               <div key={i} className={cn("flex", m.role === "user" ? "justify-end" : "justify-start")}>
                 <div
                   className={cn(
-                    "max-w-[85%] rounded-sm px-4 py-2.5 text-sm leading-relaxed",
-                    m.role === "user" ? "bg-teal-700 text-white" : "bg-slate-100 text-slate-800",
+                    "max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed",
+                    m.role === "user" ? "bg-[#B7E4C7] text-[#1B4332]" : "bg-slate-100 text-slate-800",
                   )}
                 >
                   {m.text ? (
@@ -181,13 +181,13 @@ export default function AssistantPage() {
           e.preventDefault();
           send(input);
         }}
-        className="mt-3 flex gap-2"
+        className="soft-input mt-3 flex gap-2 p-1"
       >
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="Type your question…"
-          className="min-w-0 flex-1 rounded-sm border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+          className="min-w-0 flex-1 rounded-full bg-transparent px-3 py-2.5 text-sm outline-none"
         />
         <Button type="submit" disabled={busy || !input.trim()} aria-label="Send">
           <Send size={16} />
