@@ -56,30 +56,34 @@ test("Gemini chemistry results preserve ingredient-level findings and the label 
   assert.deepEqual(validateReuseAssessment(raw, false).applications, raw.applications);
 });
 
-test("Gemini chemistry results discard application instructions and unrelated ingredients", () => {
+test("Gemini household reuse results discard unsafe ingestion/flushing instructions and unrelated ingredients", () => {
   const raw = {
-    ingredients: [{ ingredient: "An example compound", chemistry: "A water-soluble salt." }],
+    ingredients: [{ ingredient: "An example compound", chemistry: "A water-soluble iron salt." }],
     applications: [
-      { title: "Surface treatment", ingredient: "An example compound", context: "Apply the medicine onto a surface.", limitation: "Example." },
-      { title: "Other research", ingredient: "Unlisted compound", context: "An example study.", limitation: "Example." },
+      { title: "Unsafe ingestion", ingredient: "An example compound", context: "Swallow the medicine for extra energy.", limitation: "Example." },
+      { title: "Unsafe disposal", ingredient: "An example compound", context: "Flush the medicine down the drain.", limitation: "Example." },
+      { title: "Other reuse", ingredient: "Unlisted compound", context: "Can be used to clean rust.", limitation: "Example." },
+      { title: "Plant iron boost", ingredient: "An example compound", context: "Diluted in water, it can help potted ornamental plants with yellowing leaves.", limitation: "Syrup sugar can attract ants." },
     ],
   };
-  assert.deepEqual(validateReuseAssessment(raw, false).applications, []);
+  const result = validateReuseAssessment(raw, false);
+  assert.equal(result.applications.length, 1);
+  assert.equal(result.applications[0].title, "Plant iron boost");
 });
 
-test("Gemini chemistry results retain research when compound punctuation differs", () => {
+test("Gemini household reuse results retain reuse when compound punctuation differs", () => {
   const raw = {
-    ingredients: [{ ingredient: "An example-compound", chemistry: "A water-soluble salt." }],
+    ingredients: [{ ingredient: "An example-compound", chemistry: "A mild acid." }],
     applications: [{
-      title: "Analytical chemistry",
+      title: "Descaling kettles",
       ingredient: "An example compound",
-      context: "Analytical labs study the pure compound as a reference material.",
-      limitation: "Do not apply the medicine on surfaces.",
+      context: "Can be dissolved in water to remove hard-water scale from kettles.",
+      limitation: "Rinse thoroughly before using the kettle.",
     }],
   };
   const [application] = validateReuseAssessment(raw, false).applications;
   assert.equal(application.ingredient, "An example-compound");
-  assert.match(application.limitation, /isolated ingredient/);
+  assert.equal(application.title, "Descaling kettles");
 });
 
 test("CDSCO public flush exception needs an exact ingredient, not a similar brand", () => {

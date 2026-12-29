@@ -120,7 +120,7 @@ function PackCheck({ medicine }: { medicine?: Medicine }) {
       if (request.current !== controller) return;
       controller.abort();
       request.current = null;
-      setResearchError("Gemini took too long to answer. You can retry the chemistry check below.");
+      setResearchError("Gemini took too long to answer. You can retry below.");
       setLoading(false);
     }, 35_000);
     try {
@@ -141,7 +141,7 @@ function PackCheck({ medicine }: { medicine?: Medicine }) {
       const data = await response.json().catch(() => null);
       if (controller.signal.aborted) return;
       if (!response.ok || !data?.assessment) {
-        setResearchError(data?.error || "Gemini could not complete the chemistry check. Try again.");
+        setResearchError(data?.error || "Gemini could not complete the reuse check. Try again.");
         return;
       }
       setAssessment(data.assessment);
@@ -270,13 +270,13 @@ function PackCheck({ medicine }: { medicine?: Medicine }) {
 
 function ChemistryResults({ name, assessment }: { name: string; assessment: ReuseAssessment }) {
   return (
-    <section aria-label="Gemini chemistry results" aria-live="polite" className="space-y-4">
+    <section aria-label="Gemini household reuse results" aria-live="polite" className="space-y-4">
       <Card className="soft-card--lavender">
         <h2 className="flex items-center gap-2 text-xl font-semibold">
           <FlaskConical size={19} aria-hidden /> Gemini results for {name}
         </h2>
         <p className="mt-2 text-sm text-slate-700">
-          These research notes describe isolated ingredients. The actual pack has separate return guidance below.
+          Household reuse ideas based on the medicine&apos;s ingredients. Check the pack return guidance below before reusing.
         </p>
         {assessment.applications.length ? (
           <ul className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -291,13 +291,13 @@ function ChemistryResults({ name, assessment }: { name: string; assessment: Reus
           </ul>
         ) : (
           <p className="mt-3 text-sm">
-            Gemini did not identify an ingredient application for this entry. Adding the printed composition can help
+            Gemini did not find a safe household reuse idea for this entry. Adding the printed composition can help
             distinguish similar products.
           </p>
         )}
       </Card>
       <Card>
-        <h3 className="font-semibold">Ingredient chemistry</h3>
+        <h3 className="font-semibold">Ingredients &amp; everyday properties</h3>
         <p className="mt-2 text-sm text-slate-700">
           {assessment.compositionBasis === "printed-label"
             ? "Gemini interpreted the label text you entered."

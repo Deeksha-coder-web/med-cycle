@@ -20,11 +20,11 @@ export function reuseRecord(value: unknown): Record<string, unknown> | undefined
     : undefined;
 }
 
-// Keep chemistry descriptions, and discard generated recipes or disposal directions.
-const directions = /\b(?:then\s+(?:add|mix|apply|pour|spray|soak|crush)|(?:spray|pour|apply|rub|sprinkle|spread|scatter)\s+(?:it|the medicine|the syrup|the solution|the contents|onto|on)|(?:mix|dilute|dissolve)\s+(?:it|the medicine|the syrup|the tablets|the contents)|(?:take|swallow|ingest|inject|consume)\s+(?:it|the medicine|the syrup|the tablets|the contents)|(?:use|reuse)\s+(?:it|the medicine|the syrup|the tablets|the contents)\s+(?:as|for|to|on|in)|flush|\d+\s*(?:tsp|tbsp|teaspoons?|tablespoons?|cups?|parts)\b)/i;
+// Discard unsafe self-medication or toilet/drain flushing directions while allowing household reuse ideas.
+const unsafeDirections = /\b(?:(?:take|swallow|ingest|inject|consume)\s+(?:it|the medicine|the syrup|the tablets|the capsules|the contents)|flush\s+(?:it|the medicine|the syrup|the tablets|the capsules|down))\b/i;
 
 function researchText(value: unknown, limit: number) {
-  if (typeof value !== "string" || directions.test(value)) return "";
+  if (typeof value !== "string" || unsafeDirections.test(value)) return "";
   return value.trim().slice(0, limit);
 }
 
