@@ -1,14 +1,14 @@
 import "server-only";
 import { GoogleGenAI, type GenerateContentParameters } from "@google/genai";
 
-export const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+export const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-flash-latest";
 /**
  * Tried in order when the main model is overloaded or too slow. The newest models are often
  * "experiencing high demand", while slightly older ones answer in a second or two.
  * Override with GEMINI_FALLBACK_MODELS=model-a,model-b in .env.local.
  */
 export const GEMINI_FALLBACK_MODELS = (
-  process.env.GEMINI_FALLBACK_MODELS || "gemini-3-flash-preview,gemini-flash-lite-latest,gemini-3.1-flash-lite"
+  process.env.GEMINI_FALLBACK_MODELS || "gemini-3-flash-preview,gemini-flash-latest,gemini-flash-lite-latest,gemini-3.1-flash-lite"
 )
   .split(",")
   .map((m) => m.trim())
@@ -43,10 +43,10 @@ export function errorMessage(err: unknown) {
   return "The AI request failed: " + msg.slice(0, 300);
 }
 
-/** Errors worth retrying on the fallback model: overload, rate limits, timeouts, network drops. */
+/** Errors worth retrying on the fallback model: overload, rate limits, timeouts, network drops, retired models. */
 function isTransient(err: unknown) {
   const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err);
-  return /UNAVAILABLE|high demand|overloaded|503|429|RESOURCE_EXHAUSTED|AbortError|TimeoutError|aborted|timed? ?out|fetch failed|ECONNRESET/i.test(
+  return /UNAVAILABLE|high demand|overloaded|503|429|NOT_FOUND|no longer available|RESOURCE_EXHAUSTED|AbortError|TimeoutError|aborted|timed? ?out|fetch failed|ECONNRESET/i.test(
     msg,
   );
 }
@@ -59,7 +59,8 @@ type Params = Omit<GenerateContentParameters, "model">;
  */
 const g = globalThis as unknown as { __geminiCooldown?: Map<string, number> };
 const cooldown = (g.__geminiCooldown ??= new Map());
-const COOL_MS = { quota: 15 * 60_000, busy: 30 * 60_000 };
+// A busy model gets another chance soon: the backups are weaker on handwriting.
+const COOL_MS = { quota: 15 * 60_000, busy: 2 * 60_000 };
 
 function cool(model: string, err: unknown) {
   const msg = err instanceof Error ? err.message : String(err);
@@ -104,15 +105,6 @@ async function withFallback<T>(
 
 export function generate(ai: GoogleGenAI, params: Params, timeoutMs = 25_000) {
   return withFallback(params, timeoutMs, (p) => ai.models.generateContent(p));
-}
-
-/** Single-model, single-request path for prescription images; never resends sensitive images as fallback. */
-export function generatePrimary(ai: GoogleGenAI, params: Params, timeoutMs = 25_000) {
-  return ai.models.generateContent({
-    ...params,
-    model: GEMINI_MODEL,
-    config: { ...params.config, abortSignal: AbortSignal.timeout(timeoutMs) },
-  });
 }
 
 /** Streaming version. The timeout covers only the wait for the stream to start. */

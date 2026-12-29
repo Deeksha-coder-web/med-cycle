@@ -3,7 +3,7 @@
  * No AI: the same input always gives the same answer, and every value records the words it came from.
  * This is MedCycle's own interpreter; the AI's reading is checked against it.
  */
-import { scheduleFromPrescription } from "./prescriptions";
+import { suggestTimes, SLOT_TIMES } from "./prescriptions";
 
 export type MedForm =
   "tablet" | "capsule" | "syrup" | "injection" | "drops" | "cream" | "gargle" | "inhaler" | "sachet" | "other";
@@ -20,6 +20,7 @@ export interface RuleReading {
   form?: RuleField<MedForm>;
   strength?: RuleField<string>;
   frequency?: RuleField<string>;
+  times?: RuleField<string[]>;
   units?: RuleField<number>;
   durationDays?: RuleField<number>;
   meal?: RuleField<"before food" | "after food" | "empty stomach" | "with food">;
@@ -29,41 +30,49 @@ export interface RuleReading {
 }
 
 const FORM_WORDS: [RegExp, MedForm][] = [
-  [/^(tab|tabs|tablet|tablets|ts|t)\.?$/i, "tablet"],
+  [/^(tab|tabs|tablet|tablets|tbs|tbl|tabl|ts|t)\.?$/i, "tablet"],
   [/^(cap|caps|capsule|capsules|c)\.?$/i, "capsule"],
   [/^(syp|syr|syrup|susp|suspension)\.?$/i, "syrup"],
   [/^(inj|injection)\.?$/i, "injection"],
   [/^(gtt|drops?|drp)\.?$/i, "drops"],
   [/^(oint|ointment|cream|crm|gel|lotion)\.?$/i, "cream"],
   [/^(gargle|garg|gar)\.?$/i, "gargle"],
-  [/^(inh|inhaler|rotacap|puff|puffs)\.?$/i, "inhaler"],
+  [/^(inh|inhaler|rotacap|puff|puffs|neb|nebs|nebulisation|nebulization|nebulise|nebulize|respules?)\.?$/i, "inhaler"],
   [/^(sachet|sach|pwd|powder)\.?$/i, "sachet"],
 ];
 
-const FREQ: { re: RegExp; label: string; why: string }[] = [
-  { re: /\b(sos|prn|stat)\b/i, label: "SOS", why: "SOS = only when needed" },
-  { re: /\b(qid|qds)\b/i, label: "QID", why: "QID = four times a day" },
+const FREQ: { re: RegExp; label: string; times: string[] | null; why: string }[] = [
+  { re: /\b(sos|prn)\b/i, label: "SOS", times: [], why: "SOS = only when needed" },
+  { re: /\bstat\b/i, label: "STAT", times: [], why: "STAT = one dose straight away, not a regular dose" },
+  { re: /\b(qid|qds)\b/i, label: "QID", times: ["08:00", "12:00", "16:00", "21:00"], why: "QID = four times a day" },
   {
     re: /\b(tds|tid)\b/i,
     label: "TDS",
+    times: [SLOT_TIMES.morning, SLOT_TIMES.afternoon, SLOT_TIMES.night],
     why: "TDS = three times a day",
   },
-  { re: /\b(bd|bid)\b/i, label: "BD", why: "BD = twice a day" },
-  { re: /\b(hs)\b/i, label: "HS", why: "HS = at bedtime" },
-  { re: /\b(od|qd)\b/i, label: "OD", why: "OD = once a day" },
+  { re: /\b(bd|bid)\b/i, label: "BD", times: [SLOT_TIMES.morning, SLOT_TIMES.night], why: "BD = twice a day" },
+  { re: /\b(hs)\b/i, label: "HS", times: [SLOT_TIMES.bedtime], why: "HS = at bedtime" },
+  { re: /\b(od|qd)\b/i, label: "OD", times: [SLOT_TIMES.morning], why: "OD = once a day" },
+  { re: /\bnocte\b/i, label: "nocte", times: [SLOT_TIMES.bedtime], why: "nocte = at night" },
+  { re: /\bmane\b/i, label: "mane", times: [SLOT_TIMES.morning], why: "mane = in the morning" },
+  { re: /\bdaily\b/i, label: "daily", times: [SLOT_TIMES.morning], why: "daily = once a day" },
   {
     re: /\bonce (a|daily|per) ?day\b|\bonce daily\b/i,
     label: "once daily",
+    times: [SLOT_TIMES.morning],
     why: "once a day",
   },
   {
     re: /\btwice (a|daily|per) ?day\b|\btwice daily\b/i,
     label: "twice daily",
+    times: [SLOT_TIMES.morning, SLOT_TIMES.night],
     why: "twice a day",
   },
   {
     re: /\b(thrice|three times)\b/i,
     label: "thrice daily",
+    times: [SLOT_TIMES.morning, SLOT_TIMES.afternoon, SLOT_TIMES.night],
     why: "three times a day",
   },
 ];
@@ -131,7 +140,8 @@ export function readLine(raw: string): RuleReading {
   };
 
   // Form: the first word is usually Tab / Cap / Syp…
-  const first = /^\s*(\d+[).]\s*)?([A-Za-z]+\.?)/.exec(line);
+  // "T-Minic", "C-Pink": a letter joined to the name is part of the brand, not "Tab"/"Cap".
+  const first = /^\s*(\d+[).]\s*)?([A-Za-z]+\.?)(?![-\w])/.exec(line);
   if (first) {
     const hit = FORM_WORDS.find(([re]) => re.test(first[2]));
     if (hit) {
@@ -159,8 +169,15 @@ export function readLine(raw: string): RuleReading {
   // Dosing pattern 1-0-1 / 1-1-1 / 0-0-1 / 1-1-1-1
   const pat = DOSE_PATTERN.exec(rest);
   if (pat) {
-    const s = scheduleFromPrescription(pat[0]);
-    out.frequency = { value: pat[0].replace(/\s/g, ""), from: pat[0], why: `${pat[0].replace(/\s/g, "")} dosing pattern; clock times are not specified` };
+    const s = suggestTimes(pat[0]);
+    const parts = pat
+      .slice(1)
+      .filter((p) => p !== undefined)
+      .map(fraction);
+    const names = parts.length === 4 ? ["morning", "noon", "evening", "bedtime"] : ["morning", "afternoon", "night"];
+    const when = names.filter((_, i) => parts[i] > 0).join(", ") || "never";
+    out.frequency = { value: pat[0].replace(/\s/g, ""), from: pat[0], why: `${pat[0].replace(/\s/g, "")} = ${when}` };
+    out.times = { value: s.times, from: pat[0], why: `${pat[0].replace(/\s/g, "")} = ${when}` };
     if (s.units) out.units = { value: s.units, from: pat[0], why: `${s.units} per dose` };
     consume(pat[0]);
   } else {
@@ -168,6 +185,7 @@ export function readLine(raw: string): RuleReading {
       const m = f.re.exec(rest);
       if (!m) continue;
       out.frequency = { value: f.label, from: m[0], why: f.why };
+      if (f.times) out.times = { value: f.times, from: m[0], why: f.why };
       if (f.label === "SOS") out.asNeeded = { value: true, from: m[0], why: f.why };
       // "1 OD", "2 BD": units per dose written just before the frequency
       const units = new RegExp(`(?:^|\\s)(½|1/2|\\d)\\s*(?:tab\\w*|cap\\w*)?\\s*${m[0]}\\b`, "i").exec(rest);

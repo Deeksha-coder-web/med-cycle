@@ -8,7 +8,10 @@ export interface ValidationIssue {
 
 export function durationDaysFromWritten(text?: string): number | undefined {
   if (!text) return undefined;
-  const normalized = text.trim().toLowerCase();
+  const normalized = text.trim().toLowerCase().replace(/^for\s+/, "");
+  // Doctors' fractions: 5/7 = 5 days, 2/52 = 2 weeks, 1/12 = 1 month
+  const fraction = /^(?:x\s*)?(\d{1,2})\s*\/\s*(7|52|12)$/.exec(normalized);
+  if (fraction) return Number(fraction[1]) * { "7": 1, "52": 7, "12": 30 }[fraction[2] as "7" | "52" | "12"];
   const match = /^(?:x\s*)?(\d{1,3})\s*(d|day|days|wk|wks|week|weeks|mo|mth|month|months)?$/.exec(normalized);
   if (!match) return undefined;
   const value = Number(match[1]);

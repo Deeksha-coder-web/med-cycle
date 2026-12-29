@@ -1,6 +1,6 @@
 "use client";
 
-import { blobToDataUrl } from "./files";
+import { blobToDataUrl, compressImage } from "./files";
 import type { PackData, PrescriptionData } from "./types";
 import type { AnalysedItem } from "./rxanalyse";
 
@@ -12,7 +12,8 @@ async function extract<T>(mode: "prescription" | "pack", file: Blob, consent = f
 
 async function extractRaw(mode: "prescription" | "pack", file: Blob, consent = false) {
   if (file.size > 11_250_000) throw new ScanInputError("Choose a photo smaller than 11 MB.");
-  const image = await blobToDataUrl(file);
+  // A smaller copy uploads and reads faster; the original photo is what gets saved.
+  const image = await blobToDataUrl(await compressImage(file, mode === "pack" ? 1600 : 2000, 0.9).catch(() => file));
   const res = await fetch("/api/extract", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

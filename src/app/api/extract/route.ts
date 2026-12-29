@@ -1,5 +1,7 @@
 import { Type, type Schema } from "@google/genai";
-import { errorMessage, generatePrimary, getGemini, missingKeyResponse } from "@/lib/gemini";
+import { identifyForeignBrands } from "@/lib/foreignbrands";
+import { errorMessage, generate, getGemini, missingKeyResponse } from "@/lib/gemini";
+import { analyseItem } from "@/lib/rxanalyse";
 import { getPrescriptionVisionProvider } from "@/lib/prescriptionAiProvider";
 import { safeParseModelJson } from "@/lib/prescriptionResponse";
 import { matchPackMedicine } from "@/lib/medicineMatching";
@@ -57,11 +59,15 @@ export async function POST(req: Request) {
     if (mode === "prescription") {
       const provider = getPrescriptionVisionProvider(request.provider === "gemini" ? "gemini" : undefined);
       const result = await provider.transcribe(match[1], match[2]);
-      return Response.json({ ...result, provider: provider.id });
+      // MedCycle's own checking step: rules + medicine database, per medicine.
+      const analysis = result.data.medicines.map(analyseItem);
+      const gemini = getGemini();
+      if (gemini) await identifyForeignBrands(gemini, analysis, result.data.medicines.map((medicine) => medicine.name)); // brands sold outside India
+      return Response.json({ ...result, analysis, provider: provider.id });
     }
     const ai = getGemini();
     if (!ai) return missingKeyResponse();
-    const response = await generatePrimary(ai, {
+    const response = await generate(ai, {
       contents: [{ role: "user", parts: [{ inlineData: { mimeType: match[1], data: match[2] } }, { text: packPrompt(typeof request.ocrText === "string" ? request.ocrText : "") }] }],
       config: { responseMimeType: "application/json", responseSchema: PACK_SCHEMA, temperature: 0 },
     }, 25_000);

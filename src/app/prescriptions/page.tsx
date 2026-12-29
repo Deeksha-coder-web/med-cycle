@@ -1,29 +1,30 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CheckCircle2, Loader2, ScrollText, Sparkles, Trash2, X } from "lucide-react";
 import { PhotoInput } from "@/components/PhotoInput";
+import { checkFit, FitLine, RxMatch, type Fit } from "@/components/RxMatch";
+import { WarningList } from "@/components/Safety";
 import { Badge, Button, Card, Empty, Input, Notice, PageHeader } from "@/components/ui";
 import { analysePrescription, ScanInputError } from "@/lib/api";
 import type { AnalysedItem } from "@/lib/rxanalyse";
+import { allergyMatches, duplicateWarnings } from "@/lib/drugs";
 import { loadFile, saveFile } from "@/lib/files";
 import { courseProgress } from "@/lib/prescriptions";
 import type { LocalOcrResult } from "@/lib/prescriptionOcr";
 import { medicinesFromPatientConfirmedPrescription } from "@/lib/medicationScheduling";
 import { durationDaysFromWritten } from "@/lib/prescriptionValidation";
 import { canCreatePatientSchedule, canSavePrescriptionRecord, userEnteredFieldStatus } from "@/lib/prescriptionFlow";
+import { applyAnalysis, type ReviewRow, type Suggestion } from "@/lib/rxreview";
 import { useHydrated, useStore } from "@/lib/store";
-import type { HealthRecord, Ingredient, PrescriptionData, PrescriptionItem, PrescriptionPipelineEvidence, PrescriptionReview } from "@/lib/types";
+import type { HealthRecord, PackData, PrescriptionData, PrescriptionItem, PrescriptionPipelineEvidence, PrescriptionReview } from "@/lib/types";
 import { cn, formatDate, formatTime, uid } from "@/lib/utils";
 
-type Row = PrescriptionItem & {
+type Row = ReviewRow & {
   selected: boolean;
   times: string[];
-  units?: number;
   unread?: boolean;
-  ingredients?: Ingredient[];
-  analysis?: AnalysedItem;
   reminderTimeText?: string;
 };
 type Item = {
@@ -54,29 +55,21 @@ type Item = {
   existingFileKey?: string;
   /** Which Gemini model read the photo. */
   model?: string;
+  /** Does each medicine fit the written diagnosis? */
+  fit?: Fit[];
 };
 
 function toRows(data: PrescriptionData, analysis: AnalysedItem[]): Row[] {
   return (data.medicines ?? []).map((m, i) => {
-    const a = analysis[i];
-    const name = m.nameAsWritten || m.name || "";
-    const dosage = m.dosageAsWritten || m.dosage;
-    const frequency = m.frequencyAsWritten || m.frequency;
-    const durationDays = m.durationAsWritten ? m.durationDays : undefined;
+    const row = applyAnalysis(m, analysis[i]);
     return {
-      ...m,
-      name,
-      strength: m.strengthAsWritten || m.strength,
-      dosage,
-      frequency,
-      durationDays,
-      instructions: [m.foodInstructionsAsWritten, m.otherInstructionsAsWritten, m.instructions].filter(Boolean).join(" Â· ") || undefined,
+      ...row,
+      instructions: [...new Set([m.foodInstructionsAsWritten, m.otherInstructionsAsWritten, m.instructions].filter(Boolean))]
+        .filter((text, k, all) => !all.some((other, l) => l !== k && other!.includes(text!)))
+        .join(" · ") || undefined,
       selected: true,
       times: [],
-      units: undefined,
-      unread: !name || !dosage || !frequency || Boolean(m.unreadableFields?.length),
-      ingredients: undefined,
-      analysis: a,
+      unread: !row.name || !row.dosage || !row.frequency || Boolean(row.unreadableFields?.length),
     };
   });
 }
@@ -85,7 +78,8 @@ function toItem(row: Row): PrescriptionItem {
   const item: Partial<Row> = { ...row };
   delete item.selected;
   delete item.times;
-  delete item.units;
+  delete item.suggestedTimes;
+  delete item.hints;
   delete item.unread;
   delete item.ingredients;
   delete item.analysis;
@@ -165,7 +159,7 @@ export default function PrescriptionsPage() {
           if (error instanceof ScanInputError) throw error;
         });
         if (vision) {
-          const { data, provider, model } = vision;
+          const { data, analysis, provider, model } = vision;
           update(item.id, { stage: "Checking medicine catalogue" });
           const response = await fetch("/api/prescriptions/ocr", {
             method: "POST",
@@ -181,13 +175,16 @@ export default function PrescriptionsPage() {
               fieldStatus: { ...medicine.fieldStatus, medicineName: match.fieldStatus?.medicineName || "uncertain" },
             } : medicine;
           });
-          const rows = toRows(data, []);
+          const rows = toRows(data, analysis);
           if (!rows.length) rows.push({ name: "", selected: true, times: [], unread: true });
           update(item.id, {
             status: "review", stage: "Ready to review", data, rows, provider, model,
             externalAiUsed: true, aiTranscription: data.originalTranscription,
             databaseMatches: response?.databaseMatches ?? [],
           });
+          // Second opinion in the background: does each medicine fit the written diagnosis?
+          if (data.diagnosis && data.medicines.length)
+            void checkFit(data.diagnosis, rows).then((fit) => update(item.id, { fit })).catch(() => undefined);
           continue;
         }
         update(item.id, { stage: "Gemini unavailable. Reading on this device" });
@@ -201,7 +198,7 @@ export default function PrescriptionsPage() {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "The local medicine database check failed.");
         const data = result.data as PrescriptionData;
-        const rows = toRows(data, []);
+        const rows = toRows(data, (result.analysis ?? []) as AnalysedItem[]);
         if (!rows.length) rows.push({
             name: "", selected: true, times: [], unread: true, raw: "",
           unreadableFields: ["name", "strength", "dosage", "frequency", "duration"],
@@ -323,6 +320,8 @@ function ReviewItem({
 }) {
   const [medicines, setMedicines] = useStore("medicines");
   const [records, setRecords] = useStore("records");
+  const [profile] = useStore("profile");
+  const [checking, setChecking] = useState<number>();
   const { data, rows } = item;
   const [saveBusy, setSaveBusy] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -352,6 +351,11 @@ function ReviewItem({
       [key]: value,
       ...(key === "durationAsWritten" ? { durationDays: durationDaysFromWritten(value) } : {}),
       fieldStatus: { ...row.fieldStatus, [field]: userEnteredFieldStatus(value), ...(key === "strength" || key === "form" ? { medicineName: "uncertain" as const } : {}) },
+      hints: { ...row.hints, [key]: undefined },
+      ...(key === "frequency" ? { suggestedTimes: undefined } : {}),
+      // A different name is a different medicine: earlier findings no longer apply.
+      ...(key === "name" ? { analysis: undefined, ingredients: undefined, normalizedName: undefined } : {}),
+      ...(key === "strength" ? { ingredients: undefined } : {}),
       ...(identityChanged ? { databaseMatch: { status: "ambiguous" as const, reason: "Medicine name or strength changed after matching; no updated catalogue match has been selected." } } : {}),
     } : row);
     updateRows(rowsNext);
@@ -362,6 +366,59 @@ function ReviewItem({
       onChange({ databaseMatches });
     }
   }
+
+  /** The patient settled what the medicine is (a suggestion or the printed strip). */
+  function settle(index: number, choice: Suggestion, reason: string, strength?: string) {
+    const name = choice.name.trim();
+    onChange({
+      rows: rows.map((row, rowIndex) => rowIndex === index ? {
+        ...row, name, normalizedName: name, form: choice.form || row.form, strength: strength || row.strength,
+        ingredients: choice.ingredients,
+        analysis: row.analysis && { ...row.analysis, match: { ...row.analysis.match, best: undefined, alternatives: [] } },
+        databaseMatch: { status: "reliable" as const, candidate: name, reason },
+        fieldStatus: { ...row.fieldStatus, medicineName: "database-match" as const },
+        unreadableFields: row.unreadableFields?.filter((field) => field !== "name"),
+      } : row),
+      databaseMatches: rows.map((row, rowIndex) => rowIndex === index
+        ? { medicineName: name, status: "reliable" as const, candidate: name, reason }
+        : item.databaseMatches?.[rowIndex] ?? { medicineName: row.name, status: "ambiguous" as const, reason: "Not checked." }),
+    });
+  }
+  const fromPack = (index: number, pack: PackData) => settle(index, {
+    name: pack.name || rows[index].name, composition: "", form: pack.form, ingredients: pack.ingredients,
+  }, "Read from the printed strip.", pack.strength);
+
+  /** Looks a typed name up again with the same rules and database (nothing leaves for Google). */
+  async function recheck(index: number) {
+    setChecking(index);
+    setSaveError("");
+    try {
+      const { name, strength, form, dosage, frequency, durationAsWritten } = rows[index];
+      const response = await fetch("/api/prescriptions/ocr", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: name, medicines: [{ name, strength, form, dosage, frequency, durationAsWritten }] }),
+      });
+      if (!response.ok) throw new Error();
+      const analysis = (await response.json()).analysis?.[0] as AnalysedItem | undefined;
+      const checked = applyAnalysis({ ...toItem(rows[index]), nameAsWritten: name, strengthAsWritten: strength, dosageAsWritten: dosage, frequencyAsWritten: frequency }, analysis);
+      updateRows(rows.map((row, rowIndex) => rowIndex === index ? { ...row, ...checked } : row));
+    } catch {
+      setSaveError("Couldn't check that name just now. Please try again.");
+    } finally {
+      setChecking(undefined);
+    }
+  }
+
+  const active = medicines.filter((medicine) => medicine.status === "active" && medicine.ingredients?.length && medicine.prescriptionId !== item.existingRecordId);
+  const contents = (row: Row) => row.ingredients ?? row.analysis?.ingredients;
+  function warningsFor(index: number) {
+    const ingredients = contents(rows[index]);
+    if (!ingredients?.length) return [];
+    const siblings = rows.map((row, j) => ({ id: `row-${j}`, name: row.name, ingredients: contents(row) })).filter((_, j) => j !== index);
+    return [...allergyMatches(ingredients, profile.allergies), ...duplicateWarnings(ingredients, [...active, ...siblings])];
+  }
+  const applyTimes = (index?: number) => updateRows(rows.map((row, j) =>
+    (index === undefined ? !row.reminderTimeText : j === index) && row.suggestedTimes?.length ? { ...row, reminderTimeText: row.suggestedTimes.join(", ") } : row));
 
   function correctedData(): PrescriptionData | undefined {
     if (!data) return undefined;
@@ -459,13 +516,13 @@ function ReviewItem({
       setSaveError("Reminder times must be written explicitly as HH:MM, separated by commas. Leave blank for no reminders.");
       return;
     }
-    const created = medicinesFromPatientConfirmedPrescription(corrected, item.existingRecordId!, item.scheduleStartDate!, reminderTimes as string[][]);
+    const created = medicinesFromPatientConfirmedPrescription(corrected, item.existingRecordId!, item.scheduleStartDate!, reminderTimes as string[][], Date.now(), rows.map((row) => row.ingredients));
     setMedicines((previous) => previous.some((medicine) => medicine.prescriptionId === item.existingRecordId) ? previous : [...created, ...previous]);
     onChange({ stage: "Medication tracking created", scheduleCreated: true });
     setSaveError("");
     onSaved(created.some((medicine) => medicine.times.length)
-      ? "Tracking created with only the reminder times you entered."
-      : "Tracking created without clock reminders.");
+      ? "Added to your Med Kit with the reminder times you chose."
+      : "Added to your Med Kit without clock reminders.");
   }
 
   const existingTracking = Boolean(item.existingRecordId && medicines.some((medicine) => medicine.prescriptionId === item.existingRecordId));
@@ -504,6 +561,8 @@ function ReviewItem({
       </div>
       <div className="space-y-4 lg:col-span-3">
         <Notice tone="amber">Check the scan against your prescription before saving. Add any instructions you can confirm.</Notice>
+        {item.model && /lite/i.test(item.model) && <Notice tone="amber">Google&apos;s main model was busy, so a lighter backup read this. It is weaker on handwriting: if names look wrong, discard and scan again later.</Notice>}
+        {data?.diagnosis && <p className="text-sm"><span className="font-semibold">Diagnosis:</span> {data.diagnosis}</p>}
         {item.ocrConflict && <Notice tone="red">OCR / AI disagreement: {item.ocrConflict}</Notice>}
         {item.error && <Notice tone="red">{item.error}</Notice>}
         {item.ocr && <p className="text-sm text-slate-600">Gemini was unavailable, so this photo was read on your device.</p>}
@@ -513,7 +572,10 @@ function ReviewItem({
         </details>}
         <div className="space-y-3">
           {rows.map((row, index) => <article key={index} className="rounded-xl border border-slate-200 p-3">
-            <div className="mb-2 flex items-center justify-between"><h3 className="font-serif text-lg font-semibold">Medicine line {index + 1}</h3><Badge tone={row.databaseMatch?.status === "reliable" ? "green" : "amber"}>{row.databaseMatch?.status === "reliable" ? "Exact catalogue match" : "Identity needs confirmation"}</Badge></div>
+            <div className="mb-2 flex items-center justify-between"><h3 className="font-serif text-lg font-semibold">Medicine line {index + 1}</h3><Badge tone={row.databaseMatch?.status === "reliable" ? "green" : "amber"}>{row.databaseMatch?.status === "reliable" ? "Medicine identified" : "Check the name"}</Badge></div>
+            <RxMatch row={row} checking={checking === index} onPick={(choice) => settle(index, choice, "You picked this medicine.")} onPack={(pack) => fromPack(index, pack)} onRecheck={() => void recheck(index)} />
+            {item.fit?.find((fit) => fit.index === index) && <FitLine fit={item.fit.find((fit) => fit.index === index)!} />}
+            {warningsFor(index).length > 0 && <div className="mb-3"><WarningList warnings={warningsFor(index)} /></div>}
             {(row.raw || row.databaseMatch) && <details className="mb-3 text-xs text-slate-600">
               <summary className="cursor-pointer font-medium">Original line and catalogue details</summary>
               {row.raw && <p className="mt-1">{row.raw}</p>}
@@ -521,15 +583,16 @@ function ReviewItem({
               {row.databaseMatch?.candidates?.length ? <p className="mt-1">Possible matches: {row.databaseMatch.candidates.join(", ")}</p> : null}
             </details>}
             <div className="grid gap-3 sm:grid-cols-2">
-              <ReviewField label="Medicine name as written" value={row.name} status={row.fieldStatus?.medicineName} onChange={(value) => editRow(index, "name", value)} />
-              <ReviewField label="Strength as written" value={row.strength} status={row.fieldStatus?.strength} onChange={(value) => editRow(index, "strength", value)} />
-              <ReviewField label="Dosage form as written" value={row.form} status={row.fieldStatus?.form} onChange={(value) => editRow(index, "form", value)} />
-              <ReviewField label="Dose per administration" value={row.dosage} status={row.fieldStatus?.dosage} onChange={(value) => editRow(index, "dosage", value)} />
-              <ReviewField label="Frequency as written" value={row.frequency} status={row.fieldStatus?.frequency} onChange={(value) => editRow(index, "frequency", value)} />
-              <ReviewField label="Duration as written (enter “Not specified” if confirmed absent)" value={row.durationAsWritten} status={row.fieldStatus?.duration} onChange={(value) => editRow(index, "durationAsWritten", value)} />
+              <ReviewField label="Medicine name" value={row.name} status={row.fieldStatus?.medicineName} onChange={(value) => editRow(index, "name", value)} />
+              <ReviewField label="Strength" hint={row.hints?.strength} value={row.strength} status={row.fieldStatus?.strength} onChange={(value) => editRow(index, "strength", value)} />
+              <ReviewField label="Form (tablet, syrup…)" value={row.form} status={row.fieldStatus?.form} onChange={(value) => editRow(index, "form", value)} />
+              <ReviewField label="Amount per dose" hint={row.hints?.dosage} value={row.dosage} status={row.fieldStatus?.dosage} onChange={(value) => editRow(index, "dosage", value)} />
+              <ReviewField label="How often" hint={row.hints?.frequency} value={row.frequency} status={row.fieldStatus?.frequency} onChange={(value) => editRow(index, "frequency", value)} />
+              <ReviewField label="For how long (“Not specified” if not written)" hint={row.hints?.durationAsWritten} value={row.durationAsWritten} status={row.fieldStatus?.duration} onChange={(value) => editRow(index, "durationAsWritten", value)} />
               <ReviewField label="Food / other instructions" value={row.instructions} status={row.fieldStatus?.foodInstructions} onChange={(value) => editRow(index, "instructions", value)} />
             </div>
-            <label className="mt-3 block text-xs text-slate-600">Explicit reminder times (optional; leave blank for no reminders)<Input className="mt-1" placeholder="08:00, 20:00" value={row.reminderTimeText ?? ""} onChange={(event) => updateRows(rows.map((current, rowIndex) => rowIndex === index ? { ...current, reminderTimeText: event.target.value } : current))} /></label>
+            <label className="mt-3 block text-xs text-slate-600">Reminder times (optional; leave blank for no reminders)<Input className="mt-1" placeholder="08:00, 20:00" value={row.reminderTimeText ?? ""} onChange={(event) => updateRows(rows.map((current, rowIndex) => rowIndex === index ? { ...current, reminderTimeText: event.target.value } : current))} /></label>
+            {row.suggestedTimes?.length && row.reminderTimeText !== row.suggestedTimes.join(", ") ? <Button type="button" size="sm" variant="secondary" className="mt-2" onClick={() => applyTimes(index)}>Use {row.suggestedTimes.map(formatTime).join(", ")}</Button> : null}
             {row.unreadableFields?.length ? <p className="mt-2 text-sm text-amber-800">Not read or unclear: {row.unreadableFields.join(", ")}{row.uncertaintyReason ? ` · ${row.uncertaintyReason}` : ""}</p> : null}
           </article>)}
           <Button variant="secondary" onClick={() => updateRows([...rows, { name: "", selected: true, times: [], unread: true, fieldStatus: { medicineName: "unreadable" } }])}>Add medicine line</Button>
@@ -539,7 +602,8 @@ function ReviewItem({
         <div className="flex flex-wrap gap-2"><Button onClick={savePrescription} disabled={saveBusy}>{saveBusy ? "Saving…" : item.saved ? "Save corrections" : "Save prescription"}</Button></div>
         {!item.scheduleCreated && <div className="space-y-3 border-t border-slate-300 pt-3">
           <h3 className="font-semibold">Optional medication tracking</h3>
-          <p className="text-sm text-slate-600">Saving the prescription does not create a schedule. Review the name, dose, frequency and duration first. No clock times are inferred.</p>
+          <p className="text-sm text-slate-600">Saving the prescription does not create a schedule. Review the name, dose, frequency and duration first. Reminder times are only added if you choose them.</p>
+          {rows.filter((row) => row.suggestedTimes?.length && !row.reminderTimeText).length > 1 && <Button type="button" variant="secondary" size="sm" onClick={() => applyTimes()}>Use the usual times for every medicine</Button>}
           <label className="block text-sm">Start date<Input type="date" value={item.scheduleStartDate ?? ""} onChange={(event) => onChange({ scheduleStartDate: event.target.value })} /></label>
           <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={Boolean(item.scheduleConfirmed)} onChange={(event) => onChange({ scheduleConfirmed: event.target.checked })} className="mt-1" /><span>I checked each medicine name, dose, frequency and duration against my prescription or packaging. This is my confirmation, not professional verification.</span></label>
           {!scheduleReady && <p className="text-xs text-slate-500">Save the prescription first, enter or confirm all required fields, choose a start date, and check the confirmation box to enable tracking.</p>}
@@ -549,11 +613,12 @@ function ReviewItem({
     </div>
   </section>;
 }
-function ReviewField({ label, value, status, onChange }: { label: string; value?: string; status?: string; onChange: (value: string) => void }) {
+function ReviewField({ label, value, status, hint, onChange }: { label: string; value?: string; status?: string; hint?: string; onChange: (value: string) => void }) {
   const unreadable = status === "unreadable" || status === "uncertain";
   return <label className="block text-sm font-medium">
     {label}
     <Input value={value ?? ""} placeholder={unreadable ? "Check against the photo" : undefined} onChange={(e) => onChange(e.target.value)} className="mt-1" />
+    {hint && <span className="mt-1 block text-xs font-normal text-slate-600">{hint}</span>}
   </label>;
 }
 
@@ -596,8 +661,8 @@ function Courses() {
               <article key={r.id} className="border-2 border-slate-900 bg-white">
                 <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-900 px-4 py-2">
                   <p className="font-mono text-xs uppercase tracking-wide text-slate-600">
-                    Rx Â· {r.issueDate ? formatDate(r.issueDate) : "date not read"}
-                    {r.issuer && ` Â· ${r.issuer}`}
+                    Rx · {r.issueDate ? formatDate(r.issueDate) : "date not read"}
+                    {r.issuer && ` · ${r.issuer}`}
                   </p>
                   <Badge tone={meds.length ? "green" : "amber"}>{meds.length ? running ? "Tracking active" : "Tracking ended" : "Saved · no tracking"}</Badge>
                 </header>
@@ -616,9 +681,9 @@ function Courses() {
                               {med.strength && <span className="font-normal text-slate-500">{med.strength}</span>}
                             </p>
                             <p className="font-mono text-xs uppercase tracking-wide text-slate-600">
-                              {med.times.length ? med.times.map(formatTime).join(" Â· ") : med.frequency ? `${med.frequency} Â· no clock reminders` : "No clock reminders"}
-                              {totalDays ? ` Â· day ${day} of ${totalDays}` : ""}
-                              {med.status !== "active" && " Â· ended"}
+                              {med.times.length ? med.times.map(formatTime).join(" · ") : med.frequency ? `${med.frequency} · no clock reminders` : "No clock reminders"}
+                              {totalDays ? ` · day ${day} of ${totalDays}` : ""}
+                              {med.status !== "active" && " · ended"}
                             </p>
                           </div>
                           {med.times.length > 0 && (

@@ -14,7 +14,9 @@ export function safeParseModelJson(text: string): unknown {
 }
 
 function textField(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim().slice(0, 1000) : undefined;
+  const text = typeof value === "string" ? value.trim() : "";
+  // "Not specified", "N/A" and the like mean the prescription didn't say.
+  return text && !/^(not (specified|written|present|mentioned|visible)|none|null|n\/a|-+)$/i.test(text) ? text.slice(0, 1000) : undefined;
 }
 
 const confidenceLabels = new Set<ModelConfidence>(["high", "medium", "low", "not-assessed"]);
@@ -67,9 +69,12 @@ export function validatePrescriptionResponse(value: unknown): PrescriptionData {
       durationDays: typeof m.durationDays === "number" && Number.isInteger(m.durationDays) && m.durationDays > 0
         ? m.durationDays
         : undefined,
+      timesPerDay: typeof m.timesPerDay === "number" && Number.isInteger(m.timesPerDay) && m.timesPerDay >= 0 && m.timesPerDay <= 12 && frequencyAsWritten
+        ? m.timesPerDay
+        : undefined,
       foodInstructionsAsWritten,
       otherInstructionsAsWritten,
-      instructions: textField(m.instructions),
+      instructions: textField(m.instructions) ?? ([foodInstructionsAsWritten, otherInstructionsAsWritten].filter(Boolean).join(" · ") || undefined),
       unreadableFields,
       uncertaintyReason: textField(m.uncertaintyReason),
       fieldConfidence: {

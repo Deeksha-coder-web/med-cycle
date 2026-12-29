@@ -1,4 +1,5 @@
 import { exactNameCandidates, matchMedicine, normalizeName, type MedEntry } from "@/lib/meddb";
+import { analyseItem } from "@/lib/rxanalyse";
 import { readLine } from "@/lib/rxrules";
 import type { PrescriptionData, PrescriptionItem } from "@/lib/types";
 
@@ -140,5 +141,5 @@ export async function POST(request: Request) {
     }
     return medicine;
   });
-  return Response.json({ data, databaseMatches, reliable: allReliable });
+  return Response.json({ data, databaseMatches, analysis: data.medicines.map(analyseItem), reliable: allReliable });
 }

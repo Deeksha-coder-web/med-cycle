@@ -1,5 +1,5 @@
-import type { HealthRecord, Medicine, PrescriptionData, PrescriptionReview } from "./types";
-import { scheduleFromPrescription } from "./prescriptions";
+import type { HealthRecord, Ingredient, Medicine, PrescriptionData, PrescriptionReview } from "./types";
+import { scheduleFromPrescription, unitsFromDosage } from "./prescriptions";
 import { isoDate, toForm, uid } from "./utils";
 import { durationDaysFromWritten } from "./prescriptionValidation";
 
@@ -60,6 +60,7 @@ export function medicinesFromPatientConfirmedPrescription(
   startDate: string,
   reminderTimes: string[][],
   at = Date.now(),
+  ingredients: (Ingredient[] | undefined)[] = [],
 ): Medicine[] {
   return data.medicines.map((item, index) => {
     const durationDays = durationDaysFromWritten(item.durationAsWritten);
@@ -74,7 +75,8 @@ export function medicinesFromPatientConfirmedPrescription(
       category: "general",
       times: reminderTimes[index] ?? [],
       frequency: item.frequencyAsWritten || item.frequency,
-      unitsPerDose: undefined,
+      unitsPerDose: unitsFromDosage(item.dosageAsWritten || item.dosage),
+      ...(ingredients[index]?.length ? { ingredients: ingredients[index], ingredientsSource: "local-catalogue" as const } : {}),
       instructions: [item.dosageAsWritten || item.dosage, item.foodInstructionsAsWritten, item.otherInstructionsAsWritten]
         .filter(Boolean).join(" · ") || undefined,
       startDate,
@@ -84,7 +86,7 @@ export function medicinesFromPatientConfirmedPrescription(
       prescriptionVerificationStatus: "user-confirmed",
       prescriptionId,
       addedAt: at,
-      events: [{ type: "added", at, detail: "Tracking created after patient confirmation; no clock times were inferred" }],
+      events: [{ type: "added", at, detail: "Tracking created after patient confirmation; reminder times were chosen by the patient" }],
     };
   });
 }
