@@ -303,6 +303,10 @@
 
   @media (max-width: 425px) {
     .medbox-page-header button > span { display: none; }
+    .medbox-instructions h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .medbox-stepper { display: grid; grid-template-columns: .88fr .98fr 1.14fr; gap: .2rem; }
+    .medbox-stepper li { font-size: .68rem; gap: .2rem; }
+    .medbox-stepper li > span { flex: none; width: 17px; height: 17px; }
   }
 
   /* Campus Simulation — Integrated MedCycle Pastel Design System */
