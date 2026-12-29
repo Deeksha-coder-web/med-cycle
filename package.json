@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test:rx": "node --conditions=react-server --import ./tests/nodeUserInfoShim.mjs --import tsx --test tests/prescriptionPipeline.test.ts tests/prescriptionOcrFirst.test.ts tests/medicineScan.test.ts",
+    "test:rx": "node --conditions=react-server --import ./tests/nodeUserInfoShim.mjs --import tsx --test tests/prescriptionPipeline.test.ts tests/prescriptionOcrFirst.test.ts tests/medicineScan.test.ts tests/prescriptionChecks.test.ts",
     "lint": "eslint",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
@@ -24,7 +24,8 @@
     "react-dom": "19.2.8",
     "react-leaflet": "^5.0.0",
     "server-only": "^0.0.1",
-    "tesseract.js": "^7.0.0"
+    "tesseract.js": "^7.0.0",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
@@ -33,6 +34,7 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/three": "^0.188.0",
     "eslint": "^9",
     "eslint-config-next": "16.3.7",
     "prettier": "3.10.2",

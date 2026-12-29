@@ -24,7 +24,7 @@ export const PRESENTATION_STEPS = [
   },
   {
     title: "6. Off-campus delivery to Recycling Centers & NGO",
-    detail: "Leaflet map animates Expired & Loose going to Recycling Centers and Unused & New going to NGO.",
+    detail: "Vans carry Expired & Loose to Recycling Centers and Unused & New to the NGO.",
   },
   {
     title: "7. Impact analytics updated",

@@ -22,7 +22,6 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/ui";
 import { Badge, Button } from "@/simulation/ui";
-import { CampusMap25D } from "@/simulation/CampusMap25D";
 import { Box3DViewer } from "@/simulation/Box3DViewer";
 import { StationInspector } from "@/simulation/StationInspector";
 import { StudentJourneyPanel } from "@/simulation/StudentJourneyPanel";
@@ -65,6 +64,11 @@ const VIEWS = [
 ] as const;
 type SimTab = (typeof VIEWS)[number]["id"];
 
+const CampusScene3D = dynamic(() => import("@/simulation/CampusScene3D").then((module) => module.CampusScene3D), {
+  ssr: false,
+  loading: () => <div className="campus-stage-shell scene-host scene-loading">Building the campus…</div>,
+});
+
 export default function CampusSimulationPage() {
   return useHydrated() ? <CampusSimulation /> : <PageHeader title="MedBox simulation" />;
 }
@@ -99,7 +103,11 @@ function CampusSimulation() {
       (student) => student.status !== "done" && !(state.guidedStep === 1 && student.status === "scanning"),
     ) ||
     (state.collector.status !== "idle" && !(state.collector.status === "returning" && state.guidedStep === 4)) ||
-    state.shipments.some((s) => s.status === "in-transit");
+    state.shipments.some((s) => s.status === "in-transit") ||
+    // Keep ticking until the lid has closed behind the last student
+    (activeTab === "campus" &&
+      !heldChute &&
+      Object.values(state.stations[SINGLE_BOX_ID].compartments).some((chute) => chute.lidOpen));
 
   useEffect(() => {
     if (paused || !hasActiveMotion) return;
@@ -110,6 +118,11 @@ function CampusSimulation() {
   }, [hasActiveMotion, heldChute, paused]);
 
   useEffect(() => () => clearTimeout(flashTimer.current), []);
+  useEffect(() => {
+    // Fetch the 3D scenes early so the first switch is quick
+    void import("@/simulation/CampusScene3D");
+    void import("@/simulation/CityScene3D");
+  }, []);
   useEffect(() => {
     if (autoStage !== "off" && (presentation || document.fullscreenElement === pageRef.current)) {
       pageRef.current?.scrollTo({ top: 0 });
@@ -473,20 +486,24 @@ function CampusSimulation() {
           />
         )}
 
+        {/* One scene for both tabs, so the van carries on without a reload */}
+        {(activeTab === "campus" || activeTab === "collector") && (
+          <CampusScene3D
+            followVan={activeTab === "collector"}
+            state={state}
+            recentDepositStationId={recentDepositStationId}
+            onSelectStation={(sid) => setState((prev) => ({ ...prev, selectedStationId: sid }))}
+            onInspectBox3D={(cid) => {
+              if (autoActive) return;
+              setState((prev) => ({ ...prev, inspectedBox3D: cid }));
+              showView("box");
+            }}
+            onBuildingClick={(b) => notify(`${b.name}: ${b.description}`)}
+          />
+        )}
         {activeTab === "campus" && (
           <>
-            {/* Campus Map + Box Telemetry Inspector */}
             <section className="gap-4 grid">
-              <CampusMap25D
-                state={state}
-                recentDepositStationId={recentDepositStationId}
-                onSelectStation={(sid) => setState((prev) => ({ ...prev, selectedStationId: sid }))}
-                onInspectBox3D={(cid) => {
-                  setState((prev) => ({ ...prev, inspectedBox3D: cid }));
-                  showView("box");
-                }}
-                onBuildingClick={(b) => notify(`${b.name} — students walk from here to the 3-Box Hub.`)}
-              />
 
               <details className="sim-advanced">
                 <summary>Station telemetry</summary>
@@ -608,7 +625,7 @@ function CampusSimulation() {
                   ],
                 };
               });
-              notify("Animating van transit to destination on Leaflet map.");
+              notify("Van on its way to the destination.");
             }}
             onCompleteJourney={() => {
               setPaused(false);

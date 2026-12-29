@@ -1,14 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import L from "leaflet";
 import { Truck, CheckCircle2, Send } from "lucide-react";
 import { Badge, Button } from "./ui";
 import { CAMPUS_ORIGIN_GEO } from "./data";
+import { supports3D } from "./scene/stage";
 import type { CompartmentId, DestinationCategory, SimulationState } from "./types";
 
 function routeColor(category: DestinationCategory) {
   if (category === "recycling-expired") return "#c46246";
   return category === "ngo-takeback" ? "#3f7856" : "#c78c36";
 }
+
+const CityScene3D = dynamic(() => import("./CityScene3D").then((module) => module.CityScene3D), {
+  ssr: false,
+  loading: () => <div className="campus-stage-shell scene-host scene-loading">Building the city…</div>,
+});
 
 interface DestinationMapPanelProps {
   state: SimulationState;
@@ -22,7 +29,8 @@ export function DestinationMapPanel({ state, onAnimateTransit, onCompleteJourney
   const layerRef = useRef<L.LayerGroup | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<"all" | DestinationCategory>("all");
   const [selectedDestId, setSelectedDestId] = useState<string>("dest-ngo-takeback");
-  const [showBaseMap, setShowBaseMap] = useState(false);
+  const [can3D] = useState(supports3D);
+  const [showStreetMap, setShowStreetMap] = useState(!can3D);
 
   const destinations = useMemo(
     () =>
@@ -33,7 +41,7 @@ export function DestinationMapPanel({ state, onAnimateTransit, onCompleteJourney
   );
 
   useEffect(() => {
-    if (!mapEl.current || mapRef.current) return;
+    if (!showStreetMap || !mapEl.current || mapRef.current) return;
     const map = L.map(mapEl.current, { scrollWheelZoom: false, zoomAnimation: false }).setView(
       [CAMPUS_ORIGIN_GEO.lat, CAMPUS_ORIGIN_GEO.lon],
       12,
@@ -47,11 +55,11 @@ export function DestinationMapPanel({ state, onAnimateTransit, onCompleteJourney
       mapRef.current = null;
       layerRef.current = null;
     };
-  }, []);
+  }, [showStreetMap]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!showBaseMap || !map) return;
+    if (!showStreetMap || !map) return;
     const tiles = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "© OpenStreetMap contributors",
       maxZoom: 18,
@@ -59,7 +67,7 @@ export function DestinationMapPanel({ state, onAnimateTransit, onCompleteJourney
     return () => {
       tiles.remove();
     };
-  }, [showBaseMap]);
+  }, [showStreetMap]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -71,7 +79,7 @@ export function DestinationMapPanel({ state, onAnimateTransit, onCompleteJourney
     if (bounds.length > 1) {
       map.fitBounds(L.latLngBounds(bounds), { padding: [40, 40], maxZoom: 13, animate: false });
     }
-  }, [destinations]);
+  }, [destinations, showStreetMap]);
 
   useEffect(() => {
     const group = layerRef.current;
@@ -143,7 +151,7 @@ export function DestinationMapPanel({ state, onAnimateTransit, onCompleteJourney
             }`,
           );
       });
-  }, [destinations, selectedDestId, state.shipments, state.destinations]);
+  }, [destinations, selectedDestId, state.shipments, state.destinations, showStreetMap]);
 
   const selectedDest = destinations.find((destination) => destination.id === selectedDestId) ?? destinations[0];
 
@@ -161,7 +169,16 @@ export function DestinationMapPanel({ state, onAnimateTransit, onCompleteJourney
             <Truck size={16} aria-hidden /> Run all 3 routes
           </Button>
         </div>
-        <div ref={mapEl} className="collector-map" aria-label="Leaflet destination map" />
+        {showStreetMap ? (
+          <div ref={mapEl} className="collector-map" aria-label="Street map of the example destinations" />
+        ) : (
+          <CityScene3D
+            state={state}
+            selectedId={selectedDest?.id ?? ""}
+            shownIds={destinations.map((destination) => destination.id)}
+            onSelect={setSelectedDestId}
+          />
+        )}
         <div className="medbox-route-key" role="group" aria-label="Highlight a route">
           {destinations.map((destination) => (
             <button
@@ -212,8 +229,8 @@ export function DestinationMapPanel({ state, onAnimateTransit, onCompleteJourney
             <option value="ngo-takeback">Unused &amp; new intact packs</option>
             <option value="recycling-loose">Loose medicines</option>
           </select>
-          <Button type="button" variant="secondary" size="sm" onClick={() => setShowBaseMap((show) => !show)}>
-            {showBaseMap ? "Show route diagram" : "Show street map"}
+          <Button type="button" variant="secondary" size="sm" onClick={() => setShowStreetMap((show) => !show)} disabled={!can3D}>
+            {showStreetMap ? "Show 3D city" : "Show street map"}
           </Button>
         </div>
         {selectedDest && (

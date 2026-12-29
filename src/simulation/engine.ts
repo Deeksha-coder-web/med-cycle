@@ -658,7 +658,7 @@ export function advanceSimulationTick(state: SimulationState, openChute?: Compar
     if (stu.status === 'done') continue;
     if (stu.status === 'walking') {
       const targetPt = stu.path[stu.pathIndex] ?? next.stations[stu.targetStationId]?.position ?? stu.position;
-      const moved = stepPointTowards(stu.position, targetPt, 24 * speedMult);
+      const moved = stepPointTowards(stu.position, targetPt, 9 * speedMult);
       if (moved.arrived) {
         if (stu.pathIndex + 1 < stu.path.length) {
           updatedStudents.push({ ...stu, position: moved.point, pathIndex: stu.pathIndex + 1 });
@@ -728,7 +728,7 @@ export function advanceSimulationTick(state: SimulationState, openChute?: Compar
   if (col.status === 'en-route') {
     const targetPt = col.path[col.pathIndex];
     if (targetPt) {
-      const moved = stepPointTowards(col.position, targetPt, 26 * speedMult);
+      const moved = stepPointTowards(col.position, targetPt, 13 * speedMult);
       if (moved.arrived) {
         if (col.pathIndex + 1 < col.path.length) {
           next = { ...next, collector: { ...col, position: moved.point, pathIndex: col.pathIndex + 1 } };
@@ -760,11 +760,12 @@ export function advanceSimulationTick(state: SimulationState, openChute?: Compar
       },
     };
   } else if (col.status === 'collecting' && col.currentStationId) {
-    next = collectAtStation(next, col.currentStationId);
+    // Hold for a moment so the open lids can be seen
+    if (next.tickCount % 10 === 0) next = collectAtStation(next, col.currentStationId);
   } else if (col.status === 'returning') {
     const targetPt = col.path[col.pathIndex];
     if (targetPt) {
-      const moved = stepPointTowards(col.position, targetPt, 28 * speedMult);
+      const moved = stepPointTowards(col.position, targetPt, 14 * speedMult);
       if (moved.arrived && col.pathIndex + 1 < col.path.length) {
         next = { ...next, collector: { ...col, position: moved.point, pathIndex: col.pathIndex + 1 } };
       } else if (moved.arrived) {
@@ -775,13 +776,13 @@ export function advanceSimulationTick(state: SimulationState, openChute?: Compar
     }
   }
 
-  // Advance off-campus shipments on Leaflet map
+  // Advance off-campus shipments
   if (next.shipments.some((s) => s.status === 'in-transit')) {
     const destinations = { ...next.destinations };
     const history = [...next.history];
     const shipments = next.shipments.map((s) => {
       if (s.status !== 'in-transit') return s;
-      const nextProg = Math.min(1, s.progress + 0.18 * speedMult);
+      const nextProg = Math.min(1, s.progress + 0.03 * speedMult);
       if (nextProg < 1) {
         return { ...s, progress: nextProg };
       }

@@ -155,13 +155,13 @@
     border-width: 2px;
     box-shadow: inset 0 0 0 2px #ffffff7d;
   }
-  .medbox-viewport .box3d-right { background: linear-gradient(135deg, var(--box-accent), #263a33); opacity: 1; font-size: .65rem; }
-  .medbox-viewport .box3d-left { background: linear-gradient(135deg, var(--box-accent), #43594d); opacity: 1; }
+  .medbox-viewport .box3d-right { background: linear-gradient(135deg, color-mix(in srgb, var(--box-accent) 88%, #fff), color-mix(in srgb, var(--box-accent) 82%, #000)); opacity: 1; font-size: .65rem; }
+  .medbox-viewport .box3d-left { background: linear-gradient(135deg, var(--box-accent), color-mix(in srgb, var(--box-accent) 80%, #000)); opacity: 1; }
   .medbox-viewport .box3d-lid {
     transform: translateZ(-66px) rotateX(90deg);
     backface-visibility: visible;
     border: 2px solid #254c3c;
-    background: linear-gradient(120deg, var(--box-accent), #365647);
+    background: linear-gradient(120deg, color-mix(in srgb, var(--box-accent) 78%, #fff), var(--box-accent));
   }
   .medbox-viewport .box3d-lid.open { transform: translateZ(-66px) rotateX(147deg); }
   .medbox-viewport .box3d-window { background: linear-gradient(145deg, #fffefa, #eff5ef); }
@@ -505,6 +505,34 @@
     color: #696449;
     margin-top: 3px;
   }
+
+  /* 3D scenes */
+  .scene-host { position: relative; height: clamp(340px, 62vh, 640px); overflow: hidden; background: #dce9ec; }
+  .scene-host.compact { height: clamp(260px, 42vh, 420px); }
+  .scene-loading { display: grid; place-items: center; color: var(--muted); font-size: .9rem; }
+  .scene-canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+  .scene-canvas:active { cursor: grabbing; }
+  .scene-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .scene-label {
+    position: absolute; left: 0; top: 0; max-width: 11rem; padding: .22rem .55rem; border-radius: .5rem;
+    background: #fffffff0; color: #243b31; font-size: .74rem; font-weight: 650; line-height: 1.25; text-align: center;
+    box-shadow: 0 2px 8px #1c33281f;
+  }
+  .scene-label.medbox { z-index: 3; background: #254c3c; color: #fff; white-space: nowrap; }
+  .scene-label.medbox.alert { background: #a8452c; }
+  .scene-label.van { z-index: 2; background: #2f6a4c; color: #fff; white-space: nowrap; }
+  .scene-label.student { z-index: 2; background: #fff4e6; color: #6b4423; white-space: nowrap; }
+  .scene-label.facility { border-bottom: 3px solid var(--tone); }
+  .scene-label.facility.selected { background: var(--tone); color: #fff; }
+  .scene-toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; padding: .5rem; background: #fbfcf7; border-top: 1px solid #e1e8d3;
+  }
+  .scene-toolbar-gap { flex: 1; }
+  .scene-toolbar button {
+    display: inline-flex; align-items: center; gap: .35rem; min-height: 2.5rem; min-width: 2.5rem; justify-content: center;
+    padding: .35rem .65rem; border-radius: .6rem; color: var(--forest); font-size: .82rem; font-weight: 600;
+  }
+  .scene-toolbar button:hover, .scene-toolbar button[aria-pressed=true] { background: #e3eee2; }
 
   /* Campus Centerpiece Grid */
   .campus-centerpiece-grid {
@@ -2271,6 +2299,11 @@
   }
 
   @media (max-width: 720px) {
+    .scene-host, .scene-host.compact { height: 310px; }
+    .scene-label { font-size: .66rem; padding: .16rem .4rem; max-width: 7.5rem; }
+    .scene-label.medbox, .scene-label.van, .scene-label.student { max-width: none; }
+    .scene-label.facility:not(.selected) { display: none; }
+    .scene-toolbar button { padding: .35rem .5rem; }
     .form-grid, .collection-layout { grid-template-columns: minmax(0, 1fr); }
     .sim-control-bar { padding: .75rem; }
   }

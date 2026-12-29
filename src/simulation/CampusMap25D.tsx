@@ -321,7 +321,8 @@ export function CampusMap25D({
 
             {/* Campus Trees */}
             {CAMPUS_TREES.map((t, idx) => (
-              <g key={idx} transform={`translate(${t.x}, ${t.y}) scale(${t.scale})`} className="campus-tree">
+              <g key={idx} transform={`translate(${t.x}, ${t.y}) scale(${t.scale})`}>
+                <g className="campus-tree">
                 <ellipse cx="4" cy="14" rx="16" ry="7" fill="#254c3c" opacity="0.12" />
                 {t.variant === 'round' && (
                   <>
@@ -345,6 +346,7 @@ export function CampusMap25D({
                     <circle cx="0" cy="-3" r="10" fill="#b3ce91" />
                   </>
                 )}
+                </g>
               </g>
             ))}
 
