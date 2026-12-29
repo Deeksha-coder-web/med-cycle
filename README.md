@@ -10,7 +10,7 @@ A student health and medicine take-back web app, built for the MedCycle DTL proj
 - **Hospitals & SOS:** one-tap 112/108, share your location, nearby hospitals ranked by driving time.
 - **Dispose & return:** disposal guidance, collection points, QR drop-off passes and hostel pickups.
 - **Smart boxes:** dashboard for the ESP32 collection boxes (`POST /api/box`).
-- **Treatment lab:** expiry review, take-back directions and source links. It displays "No verified non-medical application is currently available for this formulation." It does not turn chemical-use text into household instructions.
+- **Reuse & return:** Gemini explains ingredient chemistry and possible research applications. The same screen shows expiry-aware take-back and packaging guidance.
 - **Sick leave:**
   - A leave application issued instantly from your prescription.
   - A certificate signed by the doctor on the prescription.
@@ -58,7 +58,7 @@ Setup requires no new database migration or API key for PubChem. The existing 25
 
 The pack screen shows expiry as read, a normalized date only when the date is valid, and a confirmation-needed status. The model's visual confidence is labelled as an uncalibrated self-assessment. Packaging material defaults to unknown and is user-selected; the app does not claim local recycling acceptance. Disposal guidance links to CDSCO's 2025 public guidance and WHO's pharmaceutical-waste guidance. CDSCO's public flush-list exception is shown only for an explicitly recorded exact ingredient; uncertain brands are never treated as a match.
 
-Non-medical applications are gated by `src/lib/reuse.ts`. The only current evidence record is an insufficient-evidence formulation guard; no applications are currently approved for display. Legacy rulebook suggestions and PubChem-to-Gemini reuse generation are disabled. Adding future evidence requires formulation-specific evidence, safety review, complete sources and a reviewed status before it can become a recommendation.
+Reuse & return sends the selected medicine name, optional printed ingredients, and pack condition directly to Gemini. It performs no catalogue or PubChem lookup. The app labels composition inferred from a brand name as an estimate and presents applications of isolated ingredients as research notes. The handling section applies to the finished medicine and shows take-back and packaging guidance separately.
 
 Current limitations: Tesseract supports English in this flow. Medicine pack image quality thresholds are heuristic; automatic deskew, contrast, perspective correction (when a clear package quadrilateral is found) and region crops do not guarantee a readable scan. Prescription reading does not gate on image-quality warnings. The local catalogue is incomplete and must not be described as ABDM/NRCeS-verified. No physical packaging material or local recycling acceptance is inferred.
 

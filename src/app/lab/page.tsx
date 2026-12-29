@@ -11,7 +11,7 @@ export default function LabPage() {
       <PageHeader
         art="flask"
         title="Reuse & return"
-        subtitle="Check what to do with leftover medicine and its packaging."
+        subtitle="Ask Gemini about the ingredients, then check return and packaging options."
       />
       <Suspense>
         <Lab />
