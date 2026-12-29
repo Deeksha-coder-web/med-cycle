@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { MapPin, Package, Pill, Recycle } from "lucide-react";
-import { Badge, Button, Card, Field, Input, Notice, Select } from "./ui";
+import { useEffect, useRef, useState } from "react";
+import { FlaskConical, Loader2, MapPin, Package, Pill, Recycle } from "lucide-react";
+import { Badge, Button, Card, Field, Input, Notice, Select, Textarea } from "./ui";
 import { FORMS } from "./MedicineForm";
 import { DISPOSAL_SOURCES } from "@/lib/disposal";
+import type { ReuseAssessment } from "@/lib/reuseAssessment";
 import { useHydrated, useStore } from "@/lib/store";
 import type { MedForm, Medicine } from "@/lib/types";
 import { expiryState, formatDate, normaliseExpiry } from "@/lib/utils";
@@ -57,35 +58,86 @@ function ReuseForm({ medicines, initial }: { medicines: Medicine[]; initial?: Me
 }
 
 function PackCheck({ medicine }: { medicine?: Medicine }) {
-  const [expiryUnknown, setExpiryUnknown] = useState(false);
   const [result, setResult] = useState<Check>();
   const [error, setError] = useState("");
 
-  function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  const [assessment, setAssessment] = useState<ReuseAssessment>();
+  const [researchError, setResearchError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const request = useRef<AbortController | null>(null);
+
+  useEffect(() => () => request.current?.abort(), []);
+
+  function clearResults() {
+    request.current?.abort();
+    setResult(undefined);
+    setAssessment(undefined);
+    setResearchError("");
     setError("");
+    setLoading(false);
+  }
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    clearResults();
     const fields = new FormData(event.currentTarget);
     const name = medicine?.name ?? String(fields.get("name") ?? "").trim();
-    const expiry = expiryUnknown ? undefined : normaliseExpiry(String(fields.get("expiry") ?? ""));
-    if (!name || (!expiryUnknown && !expiry)) {
-      setError(!name ? "Enter the medicine name as printed." : "Enter a valid expiry, such as 08/2027, or choose Expiry unreadable.");
+    const printedExpiry = String(fields.get("expiry") ?? "").trim();
+    const expiry = normaliseExpiry(printedExpiry);
+    if (!name || (printedExpiry && !expiry)) {
+      setError(!name ? "Enter the medicine name as printed." : "Enter a valid expiry, such as 08/2027, or leave it blank if unknown.");
       return;
     }
-    setResult({
+    const check: Check = {
       name,
       form: medicine?.form ?? fields.get("form") as MedForm,
       expiry,
       storage: fields.get("storage") as Storage,
       condition: fields.get("condition") as Condition,
       cleanCarton: fields.has("carton"),
-    });
+    };
+    setResult(check);
+    const controller = new AbortController();
+    request.current = controller;
+    setLoading(true);
+    try {
+      const response = await fetch("/api/reuse-research", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: check.name,
+          form: check.form,
+          strength: medicine?.strength,
+          labelIngredients: String(fields.get("labelIngredients") ?? "").trim(),
+          expiry: check.expiry,
+          storage: check.storage,
+          condition: check.condition,
+        }),
+        signal: controller.signal,
+      });
+      const data = await response.json();
+      if (controller.signal.aborted) return;
+      if (!response.ok || !data.assessment) {
+        setResearchError(data.error || "Gemini could not complete the chemistry check. Try again.");
+        return;
+      }
+      setAssessment(data.assessment);
+    } catch {
+      if (!controller.signal.aborted) setResearchError("The Gemini request did not finish. Check your connection and try again.");
+    } finally {
+      if (!controller.signal.aborted) {
+        request.current = null;
+        setLoading(false);
+      }
+    }
   }
 
   return (
     <>
       <Card>
-        <form className="space-y-4" onSubmit={submit} onChange={() => { setResult(undefined); setError(""); }}>
+        <form className="space-y-4" onSubmit={submit} onChange={clearResults}>
           <h2 className="text-xl font-semibold">Check the pack</h2>
+          <p className="text-sm text-slate-600">Gemini can start with the name. Add the pack details you know.</p>
           {!medicine && <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Medicine name"><Input name="name" required placeholder="e.g. Dexorange syrup" /></Field>
             <Field label="Form">
@@ -95,43 +147,86 @@ function PackCheck({ medicine }: { medicine?: Medicine }) {
               </Select>
             </Field>
           </div>}
-          <Field label="Printed expiry" hint="A month and year (MM/YYYY) are enough. Check the original pack.">
-            <Input name="expiry" defaultValue={medicine?.expiry} placeholder="MM/YYYY" disabled={expiryUnknown} required={!expiryUnknown} />
+          <Field label="Printed expiry (optional)" hint="A month and year (MM/YYYY) are enough. Leave blank if unreadable.">
+            <Input name="expiry" defaultValue={medicine?.expiry} placeholder="MM/YYYY" />
           </Field>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={expiryUnknown} onChange={(event) => setExpiryUnknown(event.target.checked)} />
-            Expiry unreadable or unknown
-          </label>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="How was it stored?">
-              <Select name="storage" defaultValue="" required>
-                <option value="" disabled>Choose storage conditions</option>
+              <Select name="storage" defaultValue="unknown">
+                <option value="unknown">Storage unknown</option>
                 <option value="as-directed">As directed on the label</option>
                 <option value="heat-or-cold">Exposed to heat, sunlight or wrong temperature</option>
                 <option value="damp">Exposed to moisture</option>
-                <option value="unknown">Storage unknown</option>
               </Select>
             </Field>
             <Field label="Pack condition">
-              <Select name="condition" defaultValue="" required>
-                <option value="" disabled>Choose pack condition</option>
+              <Select name="condition" defaultValue="unknown">
+                <option value="unknown">Condition unknown</option>
                 <option value="sealed">Sealed and intact</option>
                 <option value="opened">Opened and intact</option>
                 <option value="damaged">Damaged, leaking or visibly changed</option>
-                <option value="unknown">Condition unknown</option>
               </Select>
             </Field>
           </div>
+          <Field label="Ingredients printed on the pack (optional)" hint="Enter the composition from the label if you have it. Gemini will flag estimates when the label is missing.">
+            <Textarea name="labelIngredients" rows={2} maxLength={700} defaultValue={medicine?.packScan?.compositionAsPrinted} />
+          </Field>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" name="carton" className="mt-1" />
             <span>I have a separate, clean and dry outer cardboard box that never touched the medicine.</span>
           </label>
           {error && <Notice tone="red">{error}</Notice>}
-          <Button type="submit">Check reuse and return options</Button>
+          <Button type="submit" disabled={loading}>
+            {loading ? <Loader2 size={16} className="animate-spin" aria-hidden /> : <FlaskConical size={16} aria-hidden />}
+            {loading ? "Asking Gemini…" : "Check reuse with Gemini"}
+          </Button>
+          <p className="text-xs text-slate-600">This sends the medicine name and pack details you enter to Gemini.</p>
         </form>
       </Card>
+      {loading && <p role="status" className="text-sm text-slate-600">Gemini is checking the composition and ingredient applications…</p>}
+      {researchError && <Notice tone="red">{researchError}</Notice>}
+      {assessment && <ChemistryResults assessment={assessment} />}
       {result && <Options check={result} medicineId={medicine?.id} />}
     </>
+  );
+}
+
+function ChemistryResults({ assessment }: { assessment: ReuseAssessment }) {
+  return (
+    <section aria-label="Gemini chemistry results" aria-live="polite" className="space-y-4">
+      <Card className="soft-card--lavender">
+        <h2 className="flex items-center gap-2 text-xl font-semibold"><FlaskConical size={19} aria-hidden /> Gemini chemistry findings</h2>
+        <p className="mt-2 text-sm text-slate-700">
+          {assessment.compositionBasis === "printed-label"
+            ? "Gemini interpreted the label text you entered."
+            : "Gemini estimated the composition from the product name. Confirm it against your pack."}
+        </p>
+        {assessment.ingredients.length ? (
+          <dl className="mt-3 space-y-2 text-sm">
+            {assessment.ingredients.map(({ ingredient, chemistry }) => (
+              <div key={ingredient}><dt className="font-semibold">{ingredient}</dt><dd>{chemistry}</dd></div>
+            ))}
+          </dl>
+        ) : <p className="mt-3 text-sm">Gemini could not identify the composition. Enter the ingredients exactly as printed and try again.</p>}
+        {assessment.packAssessment && <p className="mt-3 text-sm text-slate-700">{assessment.packAssessment}</p>}
+      </Card>
+      <Card>
+        <h3 className="font-semibold">Possible ingredient applications</h3>
+        <p className="mt-1 text-sm text-slate-600">Gemini research notes about isolated ingredients. Follow the return guidance below for your actual medicine pack.</p>
+        {assessment.applications.length ? (
+          <ul className="mt-3 grid gap-3 sm:grid-cols-2">
+            {assessment.applications.map(({ title, ingredient, context, limitation }) => (
+              <li key={`${ingredient}:${title}`} className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
+                <h4 className="font-semibold">{title}</h4>
+                <p className="mt-1 text-slate-600">{ingredient}</p>
+                <p className="mt-2">{context}</p>
+                <p className="mt-2 text-slate-600">{limitation}</p>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="mt-3 text-sm">Gemini did not find an ingredient application to report.</p>}
+      </Card>
+    </section>
   );
 }
 
@@ -153,7 +248,7 @@ function Options({ check, medicineId }: { check: Check; medicineId?: string }) {
             {expired ? `Expired ${formatDate(check.expiry)}` : expiry === "unknown" ? "Expiry unknown" : `In date until ${formatDate(check.expiry)}`}
           </Badge>
         </div>
-        <p className="mt-3 font-semibold">No verified household reuse for the medicine</p>
+        <p className="mt-3 font-semibold">Recommended handling for this pack</p>
         <p className="mt-1 text-sm text-slate-700">
           {expired
             ? "Return the expired medicine. Keep it out of compost, soil and water."
@@ -161,9 +256,6 @@ function Options({ check, medicineId }: { check: Check; medicineId?: string }) {
               ? "Storage, expiry or the opened pack may affect its suitability. Ask a pharmacist before using it and return it if unwanted."
               : "If this medicine is unused and you no longer need it, take it to an authorized collection point."}
         </p>
-        {/\bdexorange\b/i.test(check.name) && (
-          <p className="mt-2 text-sm text-slate-700">Dexorange syrup has no verified plant spray or compost use. Keep the syrup in its bottle for return.</p>
-        )}
       </Card>
       <Card>
         <h3 className="flex items-center gap-2 font-semibold"><MapPin size={18} aria-hidden /> Return the medicine</h3>
