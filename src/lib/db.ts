@@ -1,5 +1,6 @@
 import "server-only";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type { BoxState, CertRequest, Pickup, ReturnPass, TreatmentBatch } from "./types";
 
@@ -17,8 +18,15 @@ export interface Db {
   certs: CertRequest[];
 }
 
-const FILE = path.join(process.cwd(), ".data", "medcycle-db.json");
-const g = globalThis as unknown as { __db?: Db; __dbLock?: Promise<unknown> };
+const DEFAULT_FILE = process.env.VERCEL
+  ? path.join(os.tmpdir(), "medcycle-db.json")
+  : path.join(process.cwd(), ".data", "medcycle-db.json");
+const TMP_FALLBACK_FILE = path.join(os.tmpdir(), "medcycle-db.json");
+const g = globalThis as unknown as { __db?: Db; __dbLock?: Promise<unknown>; __dbFile?: string };
+
+function dbFile() {
+  return g.__dbFile ?? DEFAULT_FILE;
+}
 
 async function load(): Promise<Db> {
   if (g.__db) {
@@ -26,7 +34,7 @@ async function load(): Promise<Db> {
     return g.__db;
   }
   try {
-    g.__db = JSON.parse(await readFile(FILE, "utf8")) as Db;
+    g.__db = JSON.parse(await readFile(dbFile(), "utf8")) as Db;
     g.__db.certs ??= [];
   } catch {
     g.__db = { boxes: [], passes: [], pickups: [], batches: [], certs: [] };
@@ -34,11 +42,27 @@ async function load(): Promise<Db> {
   return g.__db;
 }
 
+async function writeAtomic(file: string, data: string) {
+  await mkdir(path.dirname(file), { recursive: true });
+  const tmp = file + ".tmp";
+  await writeFile(tmp, data);
+  await rename(tmp, file);
+}
+
 async function save(db: Db) {
-  await mkdir(path.dirname(FILE), { recursive: true });
-  const tmp = FILE + ".tmp";
-  await writeFile(tmp, JSON.stringify(db));
-  await rename(tmp, FILE);
+  const data = JSON.stringify(db);
+  const file = dbFile();
+  try {
+    await writeAtomic(file, data);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (file !== TMP_FALLBACK_FILE && (code === "EROFS" || code === "EACCES" || code === "EPERM")) {
+      g.__dbFile = TMP_FALLBACK_FILE;
+      await writeAtomic(TMP_FALLBACK_FILE, data);
+      return;
+    }
+    throw err;
+  }
 }
 
 /** Read-only access. */
