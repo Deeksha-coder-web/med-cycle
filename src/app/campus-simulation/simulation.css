@@ -8,11 +8,14 @@
   display: grid;
   gap: .8rem;
 }
-.campus-sim-page:fullscreen {
+.campus-sim-page:fullscreen, .campus-sim-page.medbox-presentation {
   overflow: auto;
   padding: clamp(1rem, 3vw, 3rem);
   background: #faf8f5;
+  align-content: start;
 }
+.campus-sim-page.medbox-presentation { position: fixed; inset: 0; z-index: 1100; }
+.campus-sim-page:fullscreen > *, .campus-sim-page.medbox-presentation > * { max-width: 1250px; }
 @scope (.campus-sim-page) {
   .panel { min-width: 0; padding: 1rem; background: white; border: 1px solid var(--line); border-radius: 1.15rem; }
   .panel-title { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .65rem; margin-bottom: .8rem; }
@@ -44,6 +47,7 @@
   }
   .medbox-page-header h1 { font-size: clamp(1.55rem, 5vw, 2.35rem); line-height: 1.08; }
   .medbox-page-header p { grid-column: 1 / -1; font-size: .88rem; color: #42564d; }
+  .medbox-run-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .45rem; }
 
   .medbox-nav {
     display: flex;
@@ -302,6 +306,8 @@
   }
 
   @media (max-width: 425px) {
+    .medbox-page-header { grid-template-columns: minmax(0, 1fr); }
+    .medbox-run-actions { justify-content: flex-start; }
     .medbox-page-header button > span { display: none; }
     .medbox-instructions h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .medbox-stepper { display: grid; grid-template-columns: .88fr .98fr 1.14fr; gap: .2rem; }

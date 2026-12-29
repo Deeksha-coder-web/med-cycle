@@ -32,6 +32,7 @@ interface Box3DViewerProps {
   onCancelScan: () => void;
   onToggleLid: (id: CompartmentId) => void;
   onViewPickup: () => void;
+  onAutoAdvance?: (id: CompartmentId) => boolean;
 }
 
 export function Box3DViewer({
@@ -44,6 +45,7 @@ export function Box3DViewer({
   onCancelScan,
   onToggleLid,
   onViewPickup,
+  onAutoAdvance,
 }: Box3DViewerProps) {
   const [view, setView] = useState(VIEW);
   const [phase, setPhase] = useState<Phase>("ready");
@@ -82,8 +84,21 @@ export function Box3DViewer({
     return () => window.clearTimeout(timer);
   }, [phase]);
 
+  const autoPlay = Boolean(onAutoAdvance);
+  const playNext = useEffectEvent(() => {
+    if (phase === "ready") scan();
+    else if (phase === "open") drop();
+    else if (phase === "done" && onAutoAdvance?.(activeBoxId)) scan();
+  });
+
+  useEffect(() => {
+    if (!autoPlay || error || (phase !== "ready" && phase !== "open" && phase !== "done")) return;
+    const timer = window.setTimeout(() => playNext(), phase === "done" ? 650 : 420);
+    return () => window.clearTimeout(timer);
+  }, [autoPlay, error, phase]);
+
   function chooseChute(id: CompartmentId) {
-    if (id === activeBoxId || busy) return;
+    if (id === activeBoxId || busy || autoPlay) return;
     onCancelScan();
     setPhase("ready");
     setReceipt("");
@@ -268,7 +283,7 @@ export function Box3DViewer({
                   type="button"
                   key={id}
                   aria-pressed={id === activeBoxId}
-                  disabled={busy}
+                  disabled={busy || autoPlay}
                   style={{ "--chute-tint": option.bgColor, "--chute-color": option.color } as CSSProperties}
                   onClick={() => chooseChute(id)}
                 >
@@ -307,7 +322,7 @@ export function Box3DViewer({
                 Receipt <span className="font-mono">{receipt}</span>
               </p>
             )}
-            <div className="flex flex-wrap items-center gap-2">
+            {!autoPlay && <div className="flex flex-wrap items-center gap-2">
               {phase === "open" || phase === "dropping" ? (
                 <Button type="button" onClick={drop} disabled={busy}>
                   <PackagePlus size={18} aria-hidden /> {busy ? "Dropping pack…" : "Drop medicine pack"}
@@ -336,7 +351,7 @@ export function Box3DViewer({
                   View pickup <ArrowRight size={15} aria-hidden />
                 </Button>
               )}
-            </div>
+            </div>}
           </div>
 
           <section className="medbox-sensor" aria-label="ESP32 sensor readings" data-updated={phase === "done"}>
@@ -369,7 +384,7 @@ export function Box3DViewer({
             {pickupDue && <p className="medbox-pickup-note">Pickup alert sent</p>}
           </section>
 
-          <details className="medbox-hardware">
+          <details className="medbox-hardware" hidden={autoPlay}>
             <summary>
               <Radar size={16} aria-hidden /> Hardware details
             </summary>

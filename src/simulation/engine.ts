@@ -647,7 +647,8 @@ export function advanceSimulationTick(state: SimulationState, openChute?: Compar
   const speedMult = next.speed;
 
   // Auto-spawn student quickly every 10 ticks when running
-  if (next.running && next.tickCount % 10 === 0 && next.students.filter((s) => s.status !== 'done').length < 2) {
+  if (next.running && st && !getStationFillStats(st, next.thresholdPct).needsPickup &&
+      next.tickCount % 10 === 0 && next.students.filter((s) => s.status !== 'done').length < 2) {
     next = spawnSimulatedStudent(next);
   }
 
@@ -738,7 +739,7 @@ export function advanceSimulationTick(state: SimulationState, openChute?: Compar
               ...col,
               position: moved.point,
               status: 'scanning-qr',
-              qrScanProgress: 50,
+              qrScanProgress: 0,
               statusMessage: `Scanning ${col.currentStationId} QR & unlocking 3 bins…`,
             },
           };
@@ -748,13 +749,14 @@ export function advanceSimulationTick(state: SimulationState, openChute?: Compar
       }
     }
   } else if (col.status === 'scanning-qr') {
+    const qrScanProgress = Math.min(100, col.qrScanProgress + 20);
     next = {
       ...next,
       collector: {
         ...col,
-        qrScanProgress: 100,
-        status: 'collecting',
-        statusMessage: `Emptying Expired, Unused/New & Loose bins into van…`,
+        qrScanProgress,
+        status: qrScanProgress === 100 ? 'collecting' : 'scanning-qr',
+        statusMessage: qrScanProgress === 100 ? 'QR verified. Loading all three bins…' : col.statusMessage,
       },
     };
   } else if (col.status === 'collecting' && col.currentStationId) {

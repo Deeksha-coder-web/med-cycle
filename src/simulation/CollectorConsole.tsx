@@ -7,6 +7,7 @@ import type { SimulationState } from "./types";
 
 interface CollectorConsoleProps {
   state: SimulationState;
+  automatic?: boolean;
   onAcceptAssignment: (assignmentId: string) => void;
   onNavigateToBox: (stationId: string) => void;
   onConfirmCollection: (stationId: string) => void;
@@ -15,6 +16,7 @@ interface CollectorConsoleProps {
 
 export function CollectorConsole({
   state,
+  automatic = false,
   onAcceptAssignment,
   onNavigateToBox,
   onConfirmCollection,
@@ -61,6 +63,15 @@ export function CollectorConsole({
             {assignment ? "Pickup requested" : transit ? "Delivery in transit" : "Box online"}
           </Badge>
         </div>
+        {automatic ? (
+          <div className="medbox-collector-qr">
+            <div className={state.collector.status === "scanning-qr" ? "medbox-scan-frame" : "medbox-collector-qr-frame"}>
+              <DemoQr payload={qr} size={108} label={`Pickup QR for ${station.id}`} />
+              {state.collector.status === "scanning-qr" && <span />}
+            </div>
+            <p role="status">{state.collector.status === "scanning-qr" ? "Scanning collector QR…" : onboard ? "QR verified. The van has collected all three bins." : "QR verified. Loading the bins…"}</p>
+          </div>
+        ) : <>
         <p className="text-sm text-slate-700">
           {onboard
             ? "The bins are loaded. Send the van to the delivery routes."
@@ -96,6 +107,7 @@ export function CollectorConsole({
             </Button>
           )}
         </div>
+        </>}
       </section>
 
       <details className="sim-advanced">

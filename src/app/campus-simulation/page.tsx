@@ -70,15 +70,24 @@ export default function CampusSimulationPage() {
 }
 
 function CampusSimulation() {
-  const [state, setState] = useState<SimulationState>(() => loadSimulationState());
+  const [state, setState] = useState<SimulationState>(() => ({ ...loadSimulationState(), running: false }));
   const [message, notify] = useState("");
   const [paused, setPaused] = useState(false);
+  const [presentation, setPresentation] = useState(false);
   const pageRef = useRef<HTMLDivElement>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const [activeTab, setActiveTab] = useState<SimTab>("box");
+  const [selectedTab, setActiveTab] = useState<SimTab>("box");
+  const [autoStage, setAutoStage] = useState<"off" | "fill" | "pickup">("off");
   const [heldChute, setHeldChute] = useState<CompartmentId>();
   const [revision, setRevision] = useState(0);
   const [recentDepositStationId, setRecentDepositStationId] = useState<string | null>(null);
+  const deliveryStarted = state.shipments.some((shipment) => shipment.quantity > 0);
+  const delivered = deliveryStarted && state.shipments.every((shipment) => shipment.status === "delivered");
+  const autoActive = autoStage !== "off" && !delivered;
+  const activeTab: SimTab = autoStage === "fill" ? "box" : autoStage === "pickup"
+    ? delivered ? "impact" : deliveryStarted ? "destinations"
+      : state.collector.status === "en-route" ? "campus" : "collector"
+    : selectedTab;
 
   useEffect(() => {
     saveSimulationState(state);
@@ -101,6 +110,19 @@ function CampusSimulation() {
   }, [hasActiveMotion, heldChute, paused]);
 
   useEffect(() => () => clearTimeout(flashTimer.current), []);
+  useEffect(() => {
+    if (autoStage !== "off" && (presentation || document.fullscreenElement === pageRef.current)) {
+      pageRef.current?.scrollTo({ top: 0 });
+    }
+  }, [activeTab, autoStage, presentation]);
+  useEffect(() => {
+    if (!presentation) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPresentation(false);
+    };
+    document.addEventListener("keydown", close);
+    return () => document.removeEventListener("keydown", close);
+  }, [presentation]);
 
   function flashStation(stationId = SINGLE_BOX_ID) {
     setRecentDepositStationId(stationId);
@@ -150,6 +172,12 @@ function CampusSimulation() {
   }
 
   function showView(view: SimTab) {
+    if (autoActive) return;
+    if (autoStage !== "off") {
+      setAutoStage("off");
+      setActiveTab(view);
+      return;
+    }
     if (view === activeTab) return;
     releaseChute();
     setActiveTab(view);
@@ -157,12 +185,19 @@ function CampusSimulation() {
   }
 
   function toggleFullscreen() {
-    const action = document.fullscreenElement ? document.exitFullscreen() : pageRef.current?.requestFullscreen?.();
-    if (action) void action.catch(() => notify("Fullscreen is unavailable in this browser."));
-    else notify("Fullscreen is unavailable in this browser.");
+    if (presentation) {
+      setPresentation(false);
+    } else if (document.fullscreenElement) {
+      void document.exitFullscreen();
+    } else {
+      const action = pageRef.current?.requestFullscreen?.();
+      if (action) void action.catch(() => setPresentation(true));
+      else setPresentation(true);
+    }
   }
 
   function handleReset() {
+    setAutoStage("off");
     clearTimeout(flashTimer.current);
     setRecentDepositStationId(null);
     setPaused(false);
@@ -171,6 +206,25 @@ function CampusSimulation() {
     setActiveTab("box");
     setState(createInitialSimulationState(state.thresholdPct));
     notify("Simulation reset to initial single-box state.");
+  }
+
+  function runSimulation() {
+    if (autoActive) {
+      releaseChute();
+      setRevision((prev) => prev + 1);
+      setAutoStage("off");
+      setActiveTab(activeTab);
+      setPaused(true);
+      notify("Automatic run stopped.");
+      return;
+    }
+    handleReset();
+    const initial = createInitialSimulationState(state.thresholdPct);
+    const next = Object.values(initial.stations[SINGLE_BOX_ID].compartments)
+      .find((chute) => Math.round(chute.fillCount / chute.capacity * 100) < initial.thresholdPct);
+    setState({ ...initial, speed: state.speed, inspectedBox3D: next?.id ?? "A" });
+    setAutoStage("fill");
+    notify("");
   }
 
   function handleGenerateSampleDeposit() {
@@ -291,12 +345,18 @@ function CampusSimulation() {
   );
 
   return (
-    <div ref={pageRef} className="campus-sim-page">
+    <div ref={pageRef} className={`campus-sim-page${presentation ? " medbox-presentation" : ""}`}>
       <header className="medbox-page-header">
         <h1>MedBox simulation</h1>
-        <Button type="button" variant="secondary" size="sm" onClick={toggleFullscreen} aria-label="Toggle fullscreen" title="Toggle fullscreen">
-          <Maximize size={16} aria-hidden /> <span>Fullscreen</span>
-        </Button>
+        <div className="medbox-run-actions">
+          <Button type="button" size="sm" onClick={runSimulation}>
+            {autoActive ? <Pause size={16} aria-hidden /> : <Play size={16} aria-hidden />}
+            {autoActive ? "Stop simulation" : "Run simulation"}
+          </Button>
+          <Button type="button" variant="secondary" size="sm" onClick={toggleFullscreen} aria-label="Toggle fullscreen" title="Toggle fullscreen">
+            <Maximize size={16} aria-hidden /> <span>Fullscreen</span>
+          </Button>
+        </div>
         <p>Try a campus drop-off and follow the pack through pickup and delivery.</p>
       </header>
 
@@ -305,6 +365,7 @@ function CampusSimulation() {
         role="tablist"
         aria-label="Simulation views"
         onKeyDown={(event) => {
+          if (autoActive) return;
           const index = VIEWS.findIndex(({ id }) => id === activeTab);
           const next =
             event.key === "ArrowRight"
@@ -332,6 +393,7 @@ function CampusSimulation() {
             aria-selected={activeTab === id}
             aria-controls="sim-view"
             tabIndex={activeTab === id ? 0 : -1}
+            disabled={autoActive && activeTab !== id}
             onClick={() => showView(id)}
           >
             <Icon size={17} aria-hidden /> {label}
@@ -343,6 +405,13 @@ function CampusSimulation() {
       </div>
 
       {state.guidedStep !== null && walkthrough}
+      {autoStage !== "off" && <p role="status" className="medbox-toast">
+        {autoStage === "fill" ? "1 / 4 · Scan, drop and fill the three chutes"
+          : delivered ? "4 / 4 · Complete. The demo packs reached their destinations."
+          : deliveryStarted ? "4 / 4 · Delivering to take-back and treatment partners"
+          : state.collector.status === "en-route" ? "2 / 4 · ESP32 pickup alert sent. The van is on its way."
+          : "3 / 4 · Collector scans the station QR and loads the bins."}
+      </p>}
       {message && (
         <p role="status" className="medbox-toast">
           {message}
@@ -356,6 +425,19 @@ function CampusSimulation() {
             station={singleStation}
             activeBoxId={state.inspectedBox3D ?? "A"}
             thresholdPct={state.thresholdPct}
+            onAutoAdvance={autoStage === "fill" ? (current) => {
+              const next = Object.values(singleStation.compartments)
+                .find((chute) => Math.round(chute.fillCount / chute.capacity * 100) < state.thresholdPct);
+              if (next?.id === current) return true;
+              if (next) {
+                setState((prev) => ({ ...prev, inspectedBox3D: next.id }));
+                setRevision((prev) => prev + 1);
+              } else {
+                setState((prev) => startCollectorRoute(prev, SINGLE_BOX_ID));
+                setAutoStage("pickup");
+              }
+              return false;
+            } : undefined}
             onSelectBox={(id) => setState((prev) => ({ ...prev, inspectedBox3D: id }))}
             onScan={(id, payload) => {
               const target = singleStation.compartments[id];
@@ -470,6 +552,7 @@ function CampusSimulation() {
         {activeTab === "collector" && (
           <CollectorConsole
             state={state}
+            automatic={autoActive}
             onAcceptAssignment={(assignmentId) => {
               setState((prev) => ({
                 ...prev,
@@ -538,7 +621,7 @@ function CampusSimulation() {
         {activeTab === "impact" && <ImpactAnalyticsPanel state={state} />}
       </div>
 
-      <details className="sim-advanced">
+      <details className="sim-advanced" hidden={autoActive}>
         <summary>More simulation tools</summary>
         <p className="muted">
           Demo activity and proposed facilities are simulated.{" "}
@@ -550,21 +633,6 @@ function CampusSimulation() {
         {/* Simulation Control Bar */}
         <section className="panel sim-control-bar" aria-label="Simulation controls">
           <div className="sim-controls-buttons">
-            <Button
-              type="button"
-              onClick={() => {
-                if (state.running) {
-                  setPaused(true);
-                  setState((prev) => ({ ...prev, running: false }));
-                } else {
-                  setPaused(false);
-                  setState((prev) => ({ ...prev, running: true }));
-                }
-              }}
-            >
-              {state.running ? <Pause size={16} /> : <Play size={16} />}
-              {state.running ? "Pause Simulation" : paused ? "Resume Simulation" : "Start Simulation"}
-            </Button>
             <Button type="button" variant="secondary" onClick={handleReset}>
               <RotateCcw size={16} /> Reset Simulation
             </Button>
