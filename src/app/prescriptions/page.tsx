@@ -5,14 +5,14 @@ import Link from "next/link";
 import { CheckCircle2, Loader2, ScrollText, Sparkles, Trash2, X } from "lucide-react";
 import { PhotoInput } from "@/components/PhotoInput";
 import { Badge, Button, Card, Empty, Input, Notice, PageHeader } from "@/components/ui";
-import { analysePrescription } from "@/lib/api";
+import { analysePrescription, ScanInputError } from "@/lib/api";
 import type { AnalysedItem } from "@/lib/rxanalyse";
 import { loadFile, saveFile } from "@/lib/files";
 import { courseProgress } from "@/lib/prescriptions";
-import { runLocalOcr, type LocalOcrResult } from "@/lib/prescriptionOcr";
+import type { LocalOcrResult } from "@/lib/prescriptionOcr";
 import { medicinesFromPatientConfirmedPrescription } from "@/lib/medicationScheduling";
 import { durationDaysFromWritten } from "@/lib/prescriptionValidation";
-import { canCreatePatientSchedule, canSavePrescriptionRecord, prescriptionFieldConflicts, requiresVisionFallback, userEnteredFieldStatus, withExplicitVisionConsent } from "@/lib/prescriptionFlow";
+import { canCreatePatientSchedule, canSavePrescriptionRecord, userEnteredFieldStatus } from "@/lib/prescriptionFlow";
 import { useHydrated, useStore } from "@/lib/store";
 import type { HealthRecord, Ingredient, PrescriptionData, PrescriptionItem, PrescriptionPipelineEvidence, PrescriptionReview } from "@/lib/types";
 import { cn, formatDate, formatTime, uid } from "@/lib/utils";
@@ -35,14 +35,11 @@ type Item = {
   rows: Row[];
   error?: string;
   ocr?: LocalOcrResult;
-  ocrData?: PrescriptionData;
   ocrConflict?: string;
   stage?: string;
   stageProgress?: number;
-  geminiConsent?: boolean;
   externalAiUsed?: boolean;
   externalAiAttempted?: boolean;
-  visionComplete?: boolean;
   provider?: "gemini" | "openai";
   aiTranscription?: string;
   databaseMatches?: PrescriptionPipelineEvidence["databaseMatches"];
@@ -138,7 +135,6 @@ export default function PrescriptionsPage() {
           model: record.prescriptionPipeline?.aiModel,
           externalAiUsed: record.prescriptionPipeline?.externalAiUsed,
           externalAiAttempted: record.prescriptionPipeline?.externalAiAttempted,
-          visionComplete: Boolean(record.prescriptionPipeline?.aiTranscription),
           databaseMatches: record.prescriptionPipeline?.databaseMatches,
           conflictingFields: record.prescriptionPipeline?.conflictingFields,
         },
@@ -164,7 +160,38 @@ export default function PrescriptionsPage() {
       try {
         if (!item.photo.type.startsWith("image/")) throw new Error("Choose an image file for the prescription.");
         if (!["image/jpeg", "image/png", "image/webp"].includes(item.photo.type)) throw new Error("Use a JPEG, PNG, or WebP prescription photo.");
-        update(item.id, { stage: "Running local OCR" });
+        update(item.id, { stage: "Reading with Gemini", stageProgress: undefined, externalAiAttempted: true });
+        const vision = await analysePrescription(item.photo, true).catch((error) => {
+          if (error instanceof ScanInputError) throw error;
+        });
+        if (vision) {
+          const { data, provider, model } = vision;
+          update(item.id, { stage: "Checking medicine catalogue" });
+          const response = await fetch("/api/prescriptions/ocr", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ medicines: data.medicines, text: (data.originalTranscription ?? "").slice(0, 40_000) }),
+          }).then(async (res) => res.ok ? await res.json() : undefined).catch(() => undefined);
+          const matched = response?.data as PrescriptionData | undefined;
+          data.medicines = data.medicines.map((medicine, index) => {
+            const match = matched?.medicines[index];
+            return match ? {
+              ...medicine, databaseMatch: match.databaseMatch,
+              normalizedName: match.normalizedName || medicine.normalizedName,
+              fieldStatus: { ...medicine.fieldStatus, medicineName: match.fieldStatus?.medicineName || "uncertain" },
+            } : medicine;
+          });
+          const rows = toRows(data, []);
+          if (!rows.length) rows.push({ name: "", selected: true, times: [], unread: true });
+          update(item.id, {
+            status: "review", stage: "Ready to review", data, rows, provider, model,
+            externalAiUsed: true, aiTranscription: data.originalTranscription,
+            databaseMatches: response?.databaseMatches ?? [],
+          });
+          continue;
+        }
+        update(item.id, { stage: "Gemini unavailable. Reading on this device" });
+        const { runLocalOcr } = await import("@/lib/prescriptionOcr");
         const ocr = await runLocalOcr(item.photo, (progress) => update(item.id, { stageProgress: Math.round(progress * 100) }), false);
         localOcr = ocr;
         update(item.id, { ocr, stage: "Checking medicine database", stageProgress: undefined });
@@ -176,70 +203,27 @@ export default function PrescriptionsPage() {
         const data = result.data as PrescriptionData;
         const rows = toRows(data, []);
         if (!rows.length) rows.push({
-          name: "", selected: true, times: [], unread: true, raw: "",
+            name: "", selected: true, times: [], unread: true, raw: "",
           unreadableFields: ["name", "strength", "dosage", "frequency", "duration"],
           fieldStatus: { medicineName: "unreadable", strength: "unreadable", dosage: "unreadable", frequency: "unreadable", duration: "unreadable" },
         });
         const databaseMatches = (result.databaseMatches ?? []) as PrescriptionPipelineEvidence["databaseMatches"];
         update(item.id, {
           status: "review", stage: result.reliable ? "Reliable catalogue match found" : "Medicine match uncertain",
-          data, ocrData: data, rows, ocr, databaseMatches,
+          data, rows, ocr, databaseMatches,
         });
       } catch (e) {
         if (localOcr) {
           const data: PrescriptionData = { originalTranscription: localOcr.text, medicines: [] };
           update(item.id, {
-            status: "review", stage: "Medicine catalogue unavailable", ocr: localOcr, ocrData: data, data, databaseMatches: [],
+            status: "review", stage: "Medicine catalogue unavailable", ocr: localOcr, data, databaseMatches: [],
             rows: [{ name: "", selected: true, times: [], unread: true, raw: "", unreadableFields: ["name"] }],
-            error: `Local OCR finished, but catalogue matching failed: ${(e as Error).message}. You can still inspect and save the transcription or choose AI vision.`,
+            error: "The catalogue is unavailable. Review the photo and enter any missing details.",
           });
         } else update(item.id, { status: "failed", stage: "Reading failed", error: (e as Error).message });
       }
     }
     setBusy(false);
-  }
-
-  async function retryWithGemini(id: string) {
-    const item = items.find((candidate) => candidate.id === id);
-    if (!item?.geminiConsent) {
-      update(id, { error: "Enable Gemini consent for this photo before retrying AI analysis." });
-      return;
-    }
-    setBusy(true);
-    update(id, { status: "reading", stage: "Sending this photo for AI analysis", error: undefined, geminiConsent: false, externalAiAttempted: true, visionComplete: false });
-    try {
-      const { data: aiData, provider, model } = await withExplicitVisionConsent(item.geminiConsent, () => analysePrescription(item.photo, true));
-      update(id, { stage: "Comparing OCR, AI and catalogue matches" });
-      const matchResponse = await fetch("/api/prescriptions/ocr", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ medicines: aiData.medicines, text: aiData.originalTranscription ?? "" }),
-      });
-      const matchResult = await matchResponse.json();
-      if (!matchResponse.ok) throw new Error(matchResult.error || "The medicine database could not compare the AI reading.");
-      const aiParsed = matchResult.data as PrescriptionData;
-      // Keep the vision model's field-by-field reading, adding only database match evidence.
-      aiData.medicines = aiData.medicines.map((medicine, index) => ({
-        ...medicine, databaseMatch: aiParsed.medicines[index]?.databaseMatch,
-        normalizedName: aiParsed.medicines[index]?.normalizedName || medicine.normalizedName,
-        fieldStatus: { ...medicine.fieldStatus, medicineName: aiParsed.medicines[index]?.fieldStatus?.medicineName || "uncertain" },
-      }));
-      const conflicts = prescriptionFieldConflicts(item.ocrData ?? item.data, aiData);
-      const rows = toRows(aiData, []);
-      if (!rows.length) rows.push({ name: "", selected: true, times: [], unread: true, raw: "", unreadableFields: ["name"] });
-      update(id, {
-        status: "review", stage: "Result ready to inspect", data: aiData, rows, provider, model,
-        externalAiUsed: true, externalAiAttempted: true, visionComplete: true, aiTranscription: aiData.originalTranscription, databaseMatches: aiParsed.medicines.map((medicine) => ({
-          medicineName: medicine.name, status: medicine.databaseMatch?.status ?? "not-found",
-          candidate: medicine.databaseMatch?.candidate, candidates: medicine.databaseMatch?.candidates,
-          reason: medicine.databaseMatch?.reason ?? "No catalogue result.",
-        })),
-        conflictingFields: conflicts, ocrConflict: conflicts.join(" "),
-      });
-    } catch (e) {
-      update(id, { status: "review", stage: "Gemini analysis failed", error: (e as Error).message });
-    } finally {
-      setBusy(false);
-    }
   }
 
   function remove(id: string) {
@@ -257,22 +241,8 @@ export default function PrescriptionsPage() {
       <PageHeader
         eyebrow="Prescription manager"
         title="Prescriptions"
-        subtitle="Upload a prescription to read it on this device, inspect or correct the transcription, then save it. Medication tracking is a separate step."
+        subtitle="Scan a prescription, review its instructions, and save medicines to your Med Kit."
       />
-
-      <ol className="mb-6 grid border-l border-t border-slate-900 sm:grid-cols-3">
-        {[
-          ["01", "Upload", "Photograph or upload one or more prescriptions."],
-          ["02", "Read", "OCR runs first; vision is optional for unclear text."],
-          ["03", "Save or track", "Save the transcription, then separately confirm any tracking."],
-        ].map(([n, t, d]) => (
-          <li key={n} className="border-b border-r border-slate-900 bg-white p-4">
-            <p className="label-caption">{n}</p>
-            <p className="mt-1 font-serif text-xl font-semibold">{t}</p>
-            <p className="text-sm text-slate-600">{d}</p>
-          </li>
-        ))}
-      </ol>
 
       {done && (
         <div className="mb-4">
@@ -290,7 +260,7 @@ export default function PrescriptionsPage() {
           Lay each one flat in good light. You can pick several files at once.
         </p>
         <PhotoInput onPick={add} disabled={busy} multiple />
-        <p className="mt-4 text-sm text-slate-600">OCR runs in this browser. Extracted text is checked against the app&apos;s local medicine catalogue; the photo stays on this device unless you separately authorize vision analysis for that photo.</p>
+        <p className="mt-3 text-sm text-slate-600">Scan with Gemini sends the selected photos to Google for transcription. If Gemini is unavailable, MedCycle reads them on this device.</p>
         {items.length > 0 && (
           <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-slate-300 pt-4">
             <div className="flex flex-wrap gap-2">
@@ -313,12 +283,11 @@ export default function PrescriptionsPage() {
             {pending > 0 && (
               <Button onClick={readAll} disabled={busy}>
                 {busy ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
-                {busy ? "Readingâ€¦" : `Read ${pending} prescription${pending > 1 ? "s" : ""}`}
+                {busy ? "Reading…" : `Scan ${pending} with Gemini`}
               </Button>
             )}
           </div>
         )}
-        <p className="mt-2 text-xs text-slate-500">The original photo stays on this device unless you explicitly authorize AI analysis for that photo. OCR confidence is an engine score, not a measure that the transcription is correct.</p>
       </Card>
 
       <div className="space-y-6">
@@ -326,10 +295,8 @@ export default function PrescriptionsPage() {
           <ReviewItem
             key={item.id}
             item={item}
-            busy={busy}
             onChange={(patch) => update(item.id, patch)}
             onRemove={() => remove(item.id)}
-            onGeminiFallback={() => retryWithGemini(item.id)}
             onSaved={(msg) => {
               setDone(msg);
               remove(item.id);
@@ -345,20 +312,16 @@ export default function PrescriptionsPage() {
 
 function ReviewItem({
   item,
-  busy,
   onChange,
   onRemove,
   onSaved,
-  onGeminiFallback,
 }: {
   item: Item;
-  busy: boolean;
   onChange: (patch: Partial<Item>) => void;
   onRemove: () => void;
   onSaved: (msg: string) => void;
-  onGeminiFallback: () => void;
 }) {
-  const [, setMedicines] = useStore("medicines");
+  const [medicines, setMedicines] = useStore("medicines");
   const [records, setRecords] = useStore("records");
   const { data, rows } = item;
   const [saveBusy, setSaveBusy] = useState(false);
@@ -376,7 +339,6 @@ function ReviewItem({
           <Loader2 size={18} className="animate-spin text-teal-700" aria-hidden />
           <span>{item.stage || "Reading prescription"}{item.stageProgress !== undefined ? ` · ${item.stageProgress}%` : ""}</span>
         </p>
-        <p className="mt-1 text-center text-sm text-slate-500">The moving line shows the photo currently being processed; it does not confirm that the reading is correct.</p>
       </div>
     </section>
   );
@@ -468,7 +430,6 @@ function ReviewItem({
         ? previous.map((current) => current.id === rxId ? record : current)
         : [record, ...previous]);
       onChange({ saved: true, existingRecordId: rxId, existingFileKey: fileKey, data: corrected, stage: "Prescription saved" });
-      onSaved("Prescription saved. No medicine tracking or reminders were created.");
     } catch (error) {
       setSaveError((error as Error).message || "Could not save the prescription.");
     } finally {
@@ -499,7 +460,7 @@ function ReviewItem({
       return;
     }
     const created = medicinesFromPatientConfirmedPrescription(corrected, item.existingRecordId!, item.scheduleStartDate!, reminderTimes as string[][]);
-    setMedicines((previous) => [...created, ...previous]);
+    setMedicines((previous) => previous.some((medicine) => medicine.prescriptionId === item.existingRecordId) ? previous : [...created, ...previous]);
     onChange({ stage: "Medication tracking created", scheduleCreated: true });
     setSaveError("");
     onSaved(created.some((medicine) => medicine.times.length)
@@ -507,14 +468,7 @@ function ReviewItem({
       : "Tracking created without clock reminders.");
   }
 
-  const matches = item.databaseMatches ?? [];
-  const needsGemini = requiresVisionFallback(rows.map((row) => ({
-    ...toItem(row), name: row.name, nameAsWritten: row.name,
-    strength: row.strength, strengthAsWritten: row.strength,
-    dosage: row.dosage, dosageAsWritten: row.dosage,
-    frequency: row.frequency, frequencyAsWritten: row.frequency,
-  })), matches);
-  const existingTracking = item.existingRecordId ? records.some((record) => record.id === item.existingRecordId) : false;
+  const existingTracking = Boolean(item.existingRecordId && medicines.some((medicine) => medicine.prescriptionId === item.existingRecordId));
   const scheduleReady = item.saved && !item.scheduleCreated && canCreatePatientSchedule({
     medicines: rows.map((row) => ({ ...toItem(row), name: row.name, nameAsWritten: row.name, dosage: row.dosage, dosageAsWritten: row.dosage, frequency: row.frequency, frequencyAsWritten: row.frequency })),
     startDate: item.scheduleStartDate,
@@ -526,19 +480,13 @@ function ReviewItem({
       {/* eslint-disable-next-line @next/next/no-img-element -- local object URL preview, kept original and unoptimized */}
       <img src={item.preview} alt="Original prescription photo" className="max-h-[32rem] w-full object-contain ring-1 ring-slate-300" />
       <div className="space-y-3"><Notice tone="red">{item.error}</Notice>
-        {["image/jpeg", "image/png", "image/webp"].includes(item.photo.type) && <div className="space-y-2 border border-amber-500 bg-amber-50 p-3">
-          <p className="text-sm">Local OCR could not finish. You can keep this photo on device and retry OCR, or give separate consent for AI vision.</p>
-          <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={Boolean(item.geminiConsent)} onChange={(event) => onChange({ geminiConsent: event.target.checked, error: undefined })} className="mt-1" /><span>I agree to send this photo to the configured AI provider (Gemini or OpenAI). This permission applies to this photo only.</span></label>
-          <p role="status" className="text-xs text-slate-600">{item.geminiConsent ? "Consent is enabled for this photo. The image is sent only if you press Retry with AI vision." : "AI consent has not been given; no prescription image has been sent."}</p>
-          <Button variant="secondary" disabled={!item.geminiConsent || busy} onClick={onGeminiFallback}>Retry with AI vision</Button>
-        </div>}
         <Button variant="secondary" onClick={onRemove}>Discard photo</Button>
       </div>
     </div>
   </section>;
 
-  return <section className="border-2 border-slate-900 bg-white">
-    <header className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-slate-900 px-4 py-2">
+  return <section className="soft-card overflow-hidden bg-white">
+    <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2">
       <p className="font-mono text-xs uppercase tracking-wide text-slate-600">Prescription · {item.stage || "transcription ready"}</p>
       <Button size="sm" variant="ghost" onClick={onRemove} aria-label="Discard this prescription"><X size={14} /> Discard</Button>
     </header>
@@ -555,24 +503,23 @@ function ReviewItem({
         </details>
       </div>
       <div className="space-y-4 lg:col-span-3">
-        <Notice tone="amber">Transcribed information can be wrong. Compare it with your prescription or medicine packaging. Blank fields stay unknown; MedCycle does not fill in missing instructions.</Notice>
+        <Notice tone="amber">Check the scan against your prescription before saving. Add any instructions you can confirm.</Notice>
         {item.ocrConflict && <Notice tone="red">OCR / AI disagreement: {item.ocrConflict}</Notice>}
         {item.error && <Notice tone="red">{item.error}</Notice>}
-        {item.ocr && <details className="border border-slate-300 p-3" open={!item.externalAiUsed}><summary className="cursor-pointer text-sm font-medium">Local Tesseract transcription</summary><p className="mt-2 whitespace-pre-wrap text-sm">{item.ocr.text || "No text was detected locally."}</p><p className="mt-1 text-xs text-slate-500">Tesseract engine score: {Math.round(item.ocr.meanEngineScore)}; this is not calibrated confidence.</p></details>}
-        {item.externalAiUsed && <p className="text-xs text-slate-600">External vision processed this photo{item.provider ? ` using ${item.provider}` : ""}{item.model ? ` (${item.model})` : ""}. This reading is not professionally verified.</p>}
-        {item.externalAiAttempted && !item.externalAiUsed && <p className="text-xs text-amber-800">The external vision request failed before a result was returned. Check the error before retrying.</p>}
-        {item.aiTranscription && <details className="border border-slate-300 p-3" open><summary className="cursor-pointer text-sm font-medium">{item.provider === "openai" ? "OpenAI" : "Gemini"} transcription</summary><p className="mt-2 whitespace-pre-wrap text-sm">{item.aiTranscription}</p><p className="mt-1 text-xs text-slate-500">AI transcription is not verified.</p></details>}
-        {needsGemini && !item.visionComplete && <div className="space-y-2 border border-amber-500 bg-amber-50 p-3">
-          <p className="text-sm">The local text did not produce one exact, compatible catalogue match, or some instructions are missing. You can continue with local text, correct it yourself, or request vision analysis.</p>
-          <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={Boolean(item.geminiConsent)} onChange={(event) => onChange({ geminiConsent: event.target.checked, error: undefined })} className="mt-1" /><span>I agree to send this photo to the configured AI provider (Gemini or OpenAI) for transcription. This permission applies to this photo only.</span></label>
-          <p role="status" className="text-xs text-slate-600">{item.geminiConsent ? "Consent is enabled for this photo. The image is sent only if you press Retry with AI vision." : "AI consent has not been given; no prescription image has been sent."}</p>
-          <Button variant="secondary" disabled={!item.geminiConsent || busy || saveBusy} onClick={onGeminiFallback}>Retry with AI vision</Button>
-        </div>}
+        {item.ocr && <p className="text-sm text-slate-600">Gemini was unavailable, so this photo was read on your device.</p>}
+        {(item.ocr || item.aiTranscription) && <details className="rounded-xl border border-slate-200 p-3">
+          <summary className="cursor-pointer text-sm font-medium">View original scan text</summary>
+          <p className="mt-2 whitespace-pre-wrap text-sm">{item.aiTranscription || item.ocr?.text || "No text detected."}</p>
+        </details>}
         <div className="space-y-3">
-          {rows.map((row, index) => <article key={index} className="border border-slate-300 p-3">
+          {rows.map((row, index) => <article key={index} className="rounded-xl border border-slate-200 p-3">
             <div className="mb-2 flex items-center justify-between"><h3 className="font-serif text-lg font-semibold">Medicine line {index + 1}</h3><Badge tone={row.databaseMatch?.status === "reliable" ? "green" : "amber"}>{row.databaseMatch?.status === "reliable" ? "Exact catalogue match" : "Identity needs confirmation"}</Badge></div>
-            <p className="mb-3 font-mono text-xs text-slate-600">Original line: “{row.raw || "not read"}”</p>
-            {row.databaseMatch && <div className="mb-2 text-xs text-slate-600"><p>{row.databaseMatch.candidate ? `Exact catalogue match: ${row.databaseMatch.candidate}. ` : ""}{row.databaseMatch.reason}</p>{row.databaseMatch.candidates?.length ? <p className="mt-1">Possible matches (not selected): {row.databaseMatch.candidates.join(", ")}</p> : null}</div>}
+            {(row.raw || row.databaseMatch) && <details className="mb-3 text-xs text-slate-600">
+              <summary className="cursor-pointer font-medium">Original line and catalogue details</summary>
+              {row.raw && <p className="mt-1">{row.raw}</p>}
+              {row.databaseMatch && <p className="mt-1">{row.databaseMatch.reason}</p>}
+              {row.databaseMatch?.candidates?.length ? <p className="mt-1">Possible matches: {row.databaseMatch.candidates.join(", ")}</p> : null}
+            </details>}
             <div className="grid gap-3 sm:grid-cols-2">
               <ReviewField label="Medicine name as written" value={row.name} status={row.fieldStatus?.medicineName} onChange={(value) => editRow(index, "name", value)} />
               <ReviewField label="Strength as written" value={row.strength} status={row.fieldStatus?.strength} onChange={(value) => editRow(index, "strength", value)} />
@@ -584,7 +531,6 @@ function ReviewItem({
             </div>
             <label className="mt-3 block text-xs text-slate-600">Explicit reminder times (optional; leave blank for no reminders)<Input className="mt-1" placeholder="08:00, 20:00" value={row.reminderTimeText ?? ""} onChange={(event) => updateRows(rows.map((current, rowIndex) => rowIndex === index ? { ...current, reminderTimeText: event.target.value } : current))} /></label>
             {row.unreadableFields?.length ? <p className="mt-2 text-sm text-amber-800">Not read or unclear: {row.unreadableFields.join(", ")}{row.uncertaintyReason ? ` · ${row.uncertaintyReason}` : ""}</p> : null}
-            {row.fieldConfidence && <p className="mt-2 text-xs text-slate-500">Model self-assessment (not calibrated): {Object.entries(row.fieldConfidence).map(([key, value]) => `${key}: ${value}`).join(" · ")}</p>}
           </article>)}
           <Button variant="secondary" onClick={() => updateRows([...rows, { name: "", selected: true, times: [], unread: true, fieldStatus: { medicineName: "unreadable" } }])}>Add medicine line</Button>
         </div>
@@ -597,19 +543,17 @@ function ReviewItem({
           <label className="block text-sm">Start date<Input type="date" value={item.scheduleStartDate ?? ""} onChange={(event) => onChange({ scheduleStartDate: event.target.value })} /></label>
           <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={Boolean(item.scheduleConfirmed)} onChange={(event) => onChange({ scheduleConfirmed: event.target.checked })} className="mt-1" /><span>I checked each medicine name, dose, frequency and duration against my prescription or packaging. This is my confirmation, not professional verification.</span></label>
           {!scheduleReady && <p className="text-xs text-slate-500">Save the prescription first, enter or confirm all required fields, choose a start date, and check the confirmation box to enable tracking.</p>}
-          <Button variant="secondary" onClick={createSchedule} disabled={!scheduleReady || existingTracking}>Create medication tracking (separate from save)</Button>
+          <Button onClick={createSchedule} disabled={!scheduleReady || existingTracking}>{existingTracking ? "Already in your Med Kit" : "Add to Med Kit"}</Button>
         </div>}
       </div>
     </div>
   </section>;
 }
 function ReviewField({ label, value, status, onChange }: { label: string; value?: string; status?: string; onChange: (value: string) => void }) {
-  const userEntered = status === "user-entered";
   const unreadable = status === "unreadable" || status === "uncertain";
-  const absent = status === "not-present";
-  return <label className={`block border-l-4 p-2 ${userEntered ? "border-blue-700 bg-blue-50" : unreadable ? "border-red-700 bg-red-50" : absent ? "border-slate-400 bg-slate-100" : "border-amber-500 bg-amber-50"}`}>
-    <span className="flex justify-between gap-2 text-xs font-medium"><span>{label}</span><span>{(status ?? "not-assessed").replaceAll("-", " ")}</span></span>
-    <Input value={value ?? ""} onChange={(e) => onChange(e.target.value)} className="mt-1" />
+  return <label className="block text-sm font-medium">
+    {label}
+    <Input value={value ?? ""} placeholder={unreadable ? "Check against the photo" : undefined} onChange={(e) => onChange(e.target.value)} className="mt-1" />
   </label>;
 }
 

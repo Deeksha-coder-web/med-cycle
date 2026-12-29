@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, Bell, Bot, FileText, FlaskConical, Hospital, Phone, Pill, Recycle, ScrollText, Search, ScanLine, type LucideIcon } from "lucide-react";
+import { ArrowRight, Bell, Bot, Building2, FileText, FlaskConical, Hospital, Phone, Pill, Recycle, ScrollText, Search, ScanLine, type LucideIcon } from "lucide-react";
 import { Art } from "@/components/art/Art";
 import { DoseList, useTodayDoses } from "@/components/DoseList";
 import { PharmacyLabel } from "@/components/PharmacyLabel";
@@ -18,8 +18,9 @@ const ACTIONS: { href: string; label: string; hint: string; icon: LucideIcon }[]
   { href: "/assistant", label: "Ask a question", hint: "AI health assistant", icon: Bot },
   { href: "/hospitals", label: "Nearest hospital", hint: "Sorted by driving time", icon: Hospital },
   { href: "/records", label: "Certificates", hint: "Medical leave records", icon: FileText },
-  { href: "/lab", label: "Reuse a medicine", hint: "Other uses before you throw it", icon: FlaskConical },
+  { href: "/lab", label: "Reuse & return", hint: "Check leftover medicine and packaging", icon: FlaskConical },
   { href: "/disposal?tab=return", label: "Return medicines", hint: "Safe take-back", icon: Recycle },
+  { href: "/campus-simulation", label: "Campus Simulation", hint: "Interactive MedBox presentation", icon: Building2 },
 ];
 
 export default function Home() {
@@ -94,7 +95,7 @@ export default function Home() {
 
       <section className="grid gap-4 sm:grid-cols-2" aria-label="Explore MedCycle">
         <Link href="/lab" className="soft-card soft-card--lavender group flex min-h-44 items-center justify-between gap-3 p-5 transition hover:-translate-y-0.5">
-          <div><h2 className="text-xl font-bold text-[#3C096C]">Safe Reuse &amp; Research</h2><p className="mt-2 max-w-xs text-sm text-slate-600">Explore evidence and research. Reuse is never assumed safe.</p><span className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-[#3C096C]">Explore research <ArrowRight size={16} /></span></div>
+          <div><h2 className="text-xl font-bold text-[#3C096C]">Reuse &amp; return</h2><p className="mt-2 max-w-xs text-sm text-slate-600">Check the expiry and condition of leftover medicine.</p><span className="mt-4 inline-flex items-center gap-1 text-sm font-bold text-[#3C096C]">Check a medicine <ArrowRight size={16} /></span></div>
           <Art name="sprout" size={76} className="shrink-0" title="Sprout research character" />
         </Link>
         <Link href="/disposal" className="soft-card soft-card--peach group flex min-h-44 items-center justify-between gap-3 p-5 transition hover:-translate-y-0.5">

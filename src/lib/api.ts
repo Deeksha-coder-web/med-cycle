@@ -1,24 +1,27 @@
 "use client";
 
 import { blobToDataUrl } from "./files";
-import { ImagePreprocessingService } from "./prescriptionImage";
 import type { PackData, PrescriptionData } from "./types";
 import type { AnalysedItem } from "./rxanalyse";
 
-async function extract<T>(mode: "prescription" | "pack", file: Blob, consent = false, ocrText = ""): Promise<T> {
-  return (await extractRaw(mode, file, consent, ocrText)).data as T;
+export class ScanInputError extends Error {}
+
+async function extract<T>(mode: "prescription" | "pack", file: Blob, consent = false): Promise<T> {
+  return (await extractRaw(mode, file, consent)).data as T;
 }
 
-async function extractRaw(mode: "prescription" | "pack", file: Blob, consent = false, ocrText = "") {
-  const prepared = mode === "prescription" ? file : await ImagePreprocessingService.forModel(file);
-  const image = await blobToDataUrl(prepared);
+async function extractRaw(mode: "prescription" | "pack", file: Blob, consent = false) {
+  if (file.size > 11_250_000) throw new ScanInputError("Choose a photo smaller than 11 MB.");
+  const image = await blobToDataUrl(file);
   const res = await fetch("/api/extract", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode, image, ...(mode === "prescription" ? { consent } : { ocrText }) }),
+    body: JSON.stringify({ mode, image, ...(mode === "prescription" && { consent, provider: "gemini" }) }),
   });
-  const json = await res.json();
+  const json = await res.json().catch(() => ({}));
+  if ([400, 413, 415].includes(res.status)) throw new ScanInputError(json.error ?? "Choose a supported photo.");
   if (!res.ok) throw new Error(json.error ?? "Something went wrong.");
+  if (!json.data) throw new Error("The scan service returned no result.");
   return json as { data: unknown; analysis?: unknown; model?: string; provider?: "gemini" | "openai" };
 }
 
@@ -36,7 +39,7 @@ export const analysePrescription = async (file: Blob, consent: boolean) => {
   };
   return { data: data as PrescriptionData, analysis: (analysis ?? []) as AnalysedItem[], model, provider };
 };
-export const readPack = async (file: Blob, ocrText = ""): Promise<PackData> => {
-  const { data, model } = await extractRaw("pack", file, false, ocrText) as { data: PackData; model?: string };
+export const readPack = async (file: Blob): Promise<PackData> => {
+  const { data, model } = await extractRaw("pack", file) as { data: PackData; model?: string };
   return { ...data, model };
 };

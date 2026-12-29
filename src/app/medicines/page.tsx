@@ -259,27 +259,11 @@ function ExpiryBadge({ expiry }: { expiry?: string }) {
   return <Badge tone="green">Exp {formatDate(expiry)}</Badge>;
 }
 
-function reuseCount(med: Medicine): number | null {
-  const plan = planFor(med);
-  const expired = expiryState(med.expiry) === "expired";
-  const verified = plan.uses.filter((u) => !expired || u.afterExpiry.ok).length;
-  const researched = med.research?.status === "done" ? med.research.uses.length : 0;
-  if (!verified && !researched && plan.researchable.length > 0 && !med.research) return null;
-  return verified + researched;
-}
-
 function ReuseLink({ med }: { med: Medicine }) {
-  const n = reuseCount(med);
-  const expired = expiryState(med.expiry) === "expired";
-  const plan = planFor(med);
-  const titles = [
-    ...plan.uses.filter((u) => !expired || u.afterExpiry.ok).sort((a) => (a.case === "emergency" ? -1 : 1)),
-    ...(med.research?.status === "done" ? med.research.uses : []),
-  ].map((u) => u.title);
   return (
-    <Link href={`/lab?med=${med.id}`} className="mt-2 flex items-start gap-1.5 text-sm font-medium text-teal-800 underline-offset-2 hover:underline">
-      <FlaskConical size={14} className="mt-0.5 shrink-0" />
-      <span>{n === null ? (plan.autoResearch ? "Finding other uses…" : "Research reuse evidence") : n === 0 ? "View reuse and return guidance" : `${n > 1 ? "Other uses" : "Other use"}: ${titles[0]}${n > 1 ? ` (+${n - 1} more)` : ""}`}</span>
+    <Link href={`/lab?med=${med.id}`} className="mt-2 flex items-center gap-1.5 text-sm font-medium text-teal-800 underline-offset-2 hover:underline">
+      <FlaskConical size={14} className="shrink-0" aria-hidden />
+      Check reuse and return options
     </Link>
   );
 }
@@ -370,11 +354,6 @@ function MedicineCard({
         )}
         {med.status === "not-needed" && (
           <>
-            {reuseCount(med) !== 0 && (
-              <Link href={`/lab?med=${med.id}`} className="inline-flex items-center gap-2 rounded-full bg-teal-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-teal-800">
-                <FlaskConical size={14} /> Reuse it
-              </Link>
-            )}
             <Link
               href={`/disposal?med=${med.id}`}
               className="inline-flex items-center gap-2 rounded-sm bg-teal-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-800"

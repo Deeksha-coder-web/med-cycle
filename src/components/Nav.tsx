@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Bot,
+  Building2,
   FileText,
   FlaskConical,
   Home,
@@ -44,7 +45,8 @@ export const NAV_GROUPS: { title: string; items: { href: string; label: string; 
       title: "MedCycle",
       items: [
         { href: "/disposal", label: "Dispose & return", icon: Recycle, art: "recycle" },
-        { href: "/lab", label: "Treatment lab", icon: FlaskConical, art: "flask" },
+        { href: "/lab", label: "Reuse & return", icon: FlaskConical, art: "flask" },
+        { href: "/campus-simulation", label: "Campus Simulation", icon: Building2, art: "recycle" },
       ],
     },
     {

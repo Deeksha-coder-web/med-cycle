@@ -41,7 +41,7 @@ export async function POST(req: Request) {
   } catch {
     return Response.json({ error: "Send a valid JSON request with a photo." }, { status: 400 });
   }
-  const request = body as { mode?: unknown; image?: unknown; consent?: unknown; ocrText?: unknown };
+  const request = body as { mode?: unknown; image?: unknown; consent?: unknown; ocrText?: unknown; provider?: unknown };
   const mode = request?.mode;
   const image = request?.image;
   if (typeof mode !== "string" || !MODES.has(mode) || typeof image !== "string")
@@ -55,7 +55,7 @@ export async function POST(req: Request) {
 
   try {
     if (mode === "prescription") {
-      const provider = getPrescriptionVisionProvider();
+      const provider = getPrescriptionVisionProvider(request.provider === "gemini" ? "gemini" : undefined);
       const result = await provider.transcribe(match[1], match[2]);
       return Response.json({ ...result, provider: provider.id });
     }

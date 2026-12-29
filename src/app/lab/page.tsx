@@ -10,8 +10,8 @@ export default function LabPage() {
     <div>
       <PageHeader
         art="flask"
-        title="Treatment lab"
-        subtitle="Before you throw a medicine away: what else it can do, at home and in an emergency. Medicines you mark Not needed are researched automatically."
+        title="Reuse & return"
+        subtitle="Check what to do with leftover medicine and its packaging."
       />
       <Suspense>
         <Lab />
@@ -22,5 +22,5 @@ export default function LabPage() {
 
 function Lab() {
   const focus = useSearchParams().get("med") ?? undefined;
-  return <BeforeExpiry focus={focus} />;
+  return <BeforeExpiry key={focus ?? "new"} focus={focus} />;
 }

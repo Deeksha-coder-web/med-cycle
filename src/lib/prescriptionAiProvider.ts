@@ -81,8 +81,8 @@ const openAiProvider: PrescriptionVisionProvider = {
   },
 };
 
-export function getPrescriptionVisionProvider(): PrescriptionVisionProvider {
-  const provider = (process.env.PRESCRIPTION_AI_PROVIDER || "gemini").toLowerCase();
+export function getPrescriptionVisionProvider(selection?: PrescriptionAiProvider): PrescriptionVisionProvider {
+  const provider = (selection || process.env.PRESCRIPTION_AI_PROVIDER || "gemini").toLowerCase();
   if (provider === "gemini") return geminiProvider;
   if (provider === "openai") return openAiProvider;
   throw new Error("PRESCRIPTION_AI_PROVIDER must be 'gemini' or 'openai'.");

@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import {
@@ -102,6 +103,7 @@ function Disposal() {
         art="recycle"
         title="Dispose & return"
         subtitle="Return medicines safely so they don't end up in water, soil or open burning."
+        action={<Link href="/campus-simulation" className="rounded-full bg-[#E6F4EA] px-4 py-2.5 text-sm font-semibold text-teal-900">Open MedBox simulation</Link>}
       />
       <p className="mb-4 text-xs text-slate-600">Guidance sources: {DISPOSAL_SOURCES.map((source, index) => <span key={source.url}>{index > 0 && " · "}<a className="underline" href={source.url} target="_blank" rel="noreferrer">{source.label}</a></span>)}</p>
       <div className="mb-5 flex gap-1 overflow-x-auto rounded-sm bg-slate-100 p-1">

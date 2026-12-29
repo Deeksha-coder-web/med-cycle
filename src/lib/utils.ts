@@ -27,10 +27,9 @@ export type ExpiryState = "expired" | "soon" | "ok" | "unknown";
 
 export function expiryState(expiry?: string): ExpiryState {
   if (!expiry || !/^\d{4}-\d{2}-\d{2}$/.test(expiry)) return "unknown";
-  const parsed = new Date(`${expiry}T00:00:00`);
-  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== expiry) return "unknown";
+  if (normaliseExpiry(expiry) !== expiry) return "unknown";
+  if (expiry < isoDate()) return "expired";
   const d = daysUntil(expiry);
-  if (d < 0) return "expired";
   if (d <= 30) return "soon";
   return "ok";
 }
