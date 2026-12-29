@@ -179,27 +179,47 @@ export function analyseItem(ai: PrescriptionItem): AnalysedItem {
   // "Dolo" is not "Dolo-T" (tramadol) and "Asthakind" is not "Asthakind-P": a suffix the doctor didn't write
   // means a different medicine. Prefer the plain product; without one, let the patient choose.
   if (m.best && (m.status === "exact" || m.status === "likely")) {
+    const best: MedEntry = m.best;
     // Split by hand: normalizeName drops single letters like the "T" in "Dolo-T".
-    const split = (x: string) => x.toLowerCase().match(/[a-z]+|\d+/g) ?? [];
-    const writtenToks = split(`${nameText} ${aiName ?? ""}`);
+    const split = (x: string): string[] => x.toLowerCase().match(/[a-z]+|\d+/g) ?? [];
+    const written = split(`${nameText} ${aiName ?? ""}`);
+    const brand = split(nameText).find((t) => /^[a-z]{3,}$/.test(t)) ?? "";
     const suffixes = (e: MedEntry) =>
       split(e.name).filter(
         (t) =>
           (/^[a-z]{1,3}$/.test(t) || t === "plus" || t === "forte") &&
           !/^(sr|er|xr|cr|pr|od|ip|bp|usp|new|mg|ml|mcg|gm|g|tab|cap|syp|inj)$/.test(t) &&
-          !writtenToks.includes(t),
+          !written.includes(t),
       );
-    const extra = suffixes(m.best);
-    const brand = split(nameText).find((t) => /^[a-z]{3,}$/.test(t));
     const contents = (e: MedEntry) =>
       e.composition
         .map((c) => c.name)
         .sort()
         .join("+");
-    const best = m.best;
-    if (!extra.length && formHint && best.form !== formHint) {
+    const extra = suffixes(best);
+    // "Augmentin 625 Duo" is still Augmentin 625: a suffix only matters when the brand is also sold with other contents.
+    const differs = m.alternatives.some((e) => split(e.name).includes(brand) && contents(e) !== contents(best));
+    if (extra.length && differs) {
+      // Never drop a word the doctor did write either ("Pan-D" is not "Pan").
+      const needed = [brand, ...split(best.name).filter((t) => /^[a-z]+$/.test(t) && written.includes(t))];
+      const plain = m.alternatives.filter((e) => {
+        const toks = split(e.name);
+        return !suffixes(e).length && contents(e) !== contents(best) && needed.every((t) => toks.includes(t));
+      });
+      const n = num(strength.value);
+      const hasStrength = (e: MedEntry) =>
+        !n || split(e.name).includes(n) || e.composition.some((c) => num(c.strength) === n);
+      const pick = plain.find((e) => e.form === formHint && hasStrength(e)) ?? plain.find(hasStrength);
+      m = pick
+        ? { ...m, best: pick, alternatives: [best, ...m.alternatives.filter((e) => e !== pick)] }
+        : {
+            ...m,
+            status: "unsure",
+            why: `The closest product is ${best.name}, but "${extra.join(" ").toUpperCase()}" isn't on the prescription and can mean a different medicine. Check the strip.`,
+          };
+    } else if (!extra.length && formHint && best.form !== formHint) {
       // "Asthakind drops" matched to Asthakind syrup, while the drops contain something else.
-      const sameForm = m.alternatives.filter((e) => e.form === formHint && brand && split(e.name).includes(brand));
+      const sameForm = m.alternatives.filter((e) => e.form === formHint && split(e.name).includes(brand));
       if (sameForm.length && !sameForm.some((e) => contents(e) === contents(best)))
         m = {
           ...m,
@@ -208,18 +228,6 @@ export function analyseItem(ai: PrescriptionItem): AnalysedItem {
           alternatives: [best, ...m.alternatives.filter((e) => e !== sameForm[0])],
           why: `${nameText} is sold as different medicines. The ${formHint} version is ${sameForm[0].name}. Check the strip.`,
         };
-    }
-    if (extra.length) {
-      const plain = m.alternatives.filter((e) => !suffixes(e).length && brand && split(e.name).includes(brand));
-      const pick = plain.find((e) => e.form === formHint) ?? plain[0];
-      const others = [m.best, ...m.alternatives].filter((e) => e !== pick);
-      m = pick
-        ? { ...m, best: pick, alternatives: others }
-        : {
-            ...m,
-            status: "unsure",
-            why: `The closest product is ${m.best.name}, but "${extra.join(" ").toUpperCase()}" isn't on the prescription and can mean a different medicine. Check the strip.`,
-          };
     }
   }
   // Only the first word matches ("Hp Novalgin" → "HP Kit", "RB Tone Kid" → "RB-Cold"), or the AI read a

@@ -63,6 +63,20 @@ export function applyAnalysis(item: PrescriptionItem, a?: AnalysedItem): ReviewR
     status.strength = "not-present";
   }
 
+  // The amounts of a pack only count if they agree with the strength that was written.
+  const n = Number(/\d+(?:\.\d+)?/.exec(row.strength ?? "")?.[0]);
+  if (known && n && a.match.best) {
+    const mgs = a.match.best.composition.match(/\d+(?:\.\d+)?(?=\s*(?:mg|mcg|g|%|iu))/gi)?.map(Number) ?? [];
+    const inName = a.match.best.name.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+    if (![...mgs, ...inName, mgs.reduce((x, y) => x + y, 0)].includes(n))
+      row.ingredients = row.ingredients?.map(({ name }) => ({ name }));
+  }
+
+  // "1-0-1" is how often, not how much.
+  if (/^\S+\s*-+\s*\S+\s*-+\s*\S+$/.test(row.dosage ?? "")) {
+    row.dosage = undefined;
+    status.dosage = "not-present";
+  }
   if (!row.dosage && a.units.status === "confirmed" && (a.form.value === "tablet" || a.form.value === "capsule")) {
     row.dosage = `${a.units.value} ${a.form.value}`;
     hints.dosage = a.units.why;

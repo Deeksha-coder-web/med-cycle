@@ -62,7 +62,11 @@ export async function POST(req: Request) {
       // MedCycle's own checking step: rules + medicine database, per medicine.
       const analysis = result.data.medicines.map(analyseItem);
       const gemini = getGemini();
-      if (gemini) await identifyForeignBrands(gemini, analysis, result.data.medicines.map((medicine) => medicine.name)); // brands sold outside India
+      // Brands sold outside India. Optional, so a busy AI service may not hold up the result.
+      if (gemini) await Promise.race([
+        identifyForeignBrands(gemini, analysis, result.data.medicines.map((medicine) => medicine.name)),
+        new Promise((resolve) => setTimeout(resolve, 8_000)),
+      ]);
       return Response.json({ ...result, analysis, provider: provider.id });
     }
     const ai = getGemini();

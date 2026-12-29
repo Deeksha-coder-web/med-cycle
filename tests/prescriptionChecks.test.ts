@@ -44,6 +44,8 @@ test("a brand without a strength never gets one from the database", () => {
 
 test("the written name is kept when it matches the database", () => {
   assert.equal(review({ name: "Pan-D", nameAsWritten: "Pan-D", raw: "T. Pan-D 1-0-0 x5d" }).name, "Pan-D");
+  const a = analyseItem({ name: "Pan-D", strength: "40 mg", raw: "T. Pan-D 40mg 1-0-0" });
+  assert.match(JSON.stringify(a.ingredients), /domperidone/);
 });
 
 test("a misspelled brand is suggested, never applied on its own", () => {
@@ -115,4 +117,19 @@ test("a suffix that wasn't written is never assumed (Dolo is not Dolo-T, which h
   }
   const written = analyseItem({ name: "Dolo-T", raw: "Tab Dolo-T BD x3d" });
   assert.match(JSON.stringify(written.match.best), /tramadol/i);
+});
+
+test("the written strength decides the pack: Augmentin 625 is never the 375", () => {
+  for (const item of [
+    { name: "Augmentin", strength: "625mg", dosage: "1-0-1", raw: "Tab. Augmentin 625mg 1-0-1 x 5 days" },
+    { name: "Augmentin 625", raw: "T. Augmentin 625 1-0-1 x5d" },
+  ]) {
+    const row = review(item);
+    assert.match(row.analysis?.match.best?.name ?? "", /625/);
+    assert.deepEqual(
+      row.ingredients?.map((i) => i.mg),
+      [500, 125],
+    );
+    assert.equal(row.dosage, "1 tablet");
+  }
 });
